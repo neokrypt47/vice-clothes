@@ -3,7 +3,7 @@
 - [First start](#first-start)
 - [Target: where your clothes go](#target-where-your-clothes-go)
 - [Tools](#tools)
-- [Your clothes and the library](#your-clothes-and-the-library)
+- [Your clothes and the archive](#your-clothes-and-the-archive)
 - [Make a piece](#make-a-piece)
 - [The design](#the-design)
 - [Blanks and patterns](#blanks-and-patterns)
@@ -28,7 +28,7 @@ bar shows how far it is. After that the program starts at once, and reads the ga
 ## Target: where your clothes go
 
 **Target** on the left is the folder of your runner, the program your game runs with. Your clothes go in there. The program finds
-the usual folders by itself. If yours is not in the list, take **Choose another folder…**. **Which folder is it?** shows this:
+the usual folders by itself. If yours is not in the list, take **Choose another folder…**. **Which folder?** shows this:
 
 | Runner | Choose the folder with | Example |
 | --- | --- | --- |
@@ -58,29 +58,29 @@ know where the game is, it shows **Choose the game's folder**.
 **Tools** opens by itself when something is missing or too old. Both come from their official GitHub pages, and the download is
 checked. **Back to …** undoes the last update.
 
-## Your clothes and the library
+## Your clothes and the archive
 
-![The library](screenshots/library.png)
+![The archive](screenshots/library.png)
 
 | Page | What is on it |
 | --- | --- |
 | **Your clothes** | The pieces that the game of your target has the next time you play |
-| **Library** | Every outfit you have, without any game showing it |
+| **Archive** | Your saved outfits. They are only in the game once you add them |
 
-- **Add files** in the library takes `.asi` and `.clothing` files, also from others. You can drop them on the window, too. Pieces from one
-  file stay together under its name, and **Put all in the game** takes the whole set.
-- **Put in the game** copies a piece to your clothes. It is marked **In the game** then. **Take out** removes it from the game again, and it
-  stays in the library.
-- **To library** on a piece in your clothes takes it out of the game and keeps it.
-- **Keep in library**, when a new piece is ready, saves it without putting it in the game.
+- **Add files** in the archive takes `.asi` and `.clothing` files, also from others. You can drop them on the window, too. Pieces from one
+  file stay together under its name, and **Add all to game** takes the whole set.
+- **Add to game** copies a piece to your clothes. It is marked **In game** then. **Take out** removes it from the game again, and it
+  stays in the archive.
+- **Archive** on a piece in your clothes takes it out of the game and keeps it.
+- **Archive**, when a new piece is ready, saves it without adding it to the game.
 
-The library is the same for all targets.
+The archive is the same for all targets.
 
 ### Demo outfits
 
 [Harbor](../../../releases/download/v1.2.0/Harbor.clothing) and [Midnight](../../../releases/download/v1.2.0/Midnight.clothing) are two sets with one
-piece for every blank ([picture](screenshots/demo-outfits.png)). Download one, drop it on the **Library** page, and choose **Put in the game**
-on single pieces or **Put all in the game** for the set. A whole set takes a few minutes and 39 of the 60 places, so only one set fits at a time.
+piece for every blank ([picture](screenshots/demo-outfits.png)). Download one, drop it on the **Archive** page, and choose **Add to game**
+on single pieces or **Add all to game** for the set. A whole set takes a few minutes and 39 of the 60 places, so only one set fits at a time.
 
 ## Make a piece
 
@@ -90,7 +90,7 @@ on single pieces or **Put all in the game** for the set. A whole set takes a few
 3. In the step **Garment** below, a blank can have a [pattern or color](#blanks-and-patterns) of its own.
 4. Put your [design](#the-design) on it in the step **Design**.
 5. Set its [name, price and stores](#name-price-and-stores) in the step **In the shop**.
-6. Choose **Put in the game**, or **Keep in library**. The line on the left of the buttons says what is still missing, and takes you there.
+6. Choose **Add to game**, or **Archive**. The line on the left of the buttons says what is still missing, and takes you there.
 
 Drag the preview to turn it, and switch between **Men** and **Women**.
 
@@ -179,9 +179,9 @@ Every blank can be saved laid flat, painted in any program that opens pictures, 
 3. Paint it. Each piece has a line around it and a name beside it, and the arrow points to the top of the piece. You can paint over the
    lines and names: only what is on the cloth is used.
 4. Save it as PNG, JPG or WebP. Keep it square, and do not crop, move or turn anything.
-5. Choose **Load painted template**. The preview shows it at once, and your design goes on top.
+5. Choose **Load template**. The preview shows it at once, and your design goes on top.
 
-**Inside and where nothing is painted** is the color of the lining and of everything that you left transparent.
+**Unpainted parts** is the color of the lining and of everything that you left transparent.
 
 Men's and women's garments are cut differently, so each has its own template. **Men** and **Women** below the preview say which one you save
 and load, and a file with that word in its name goes to the right one by itself. If you paint only one, the other gets your paint on the
@@ -194,17 +194,17 @@ have 1024 pixels on each side, so very fine lines get softer.
 
 ![Name, price, category and stores](screenshots/shop.png)
 
-The **category** is the shelf in the shop. Normally every store with this category sells your piece. With **Only the stores I
-choose** you decide. The names are those of the stores in your game.
+The **category** is the shelf in the shop. Normally every store with this category sells your piece. With **Only these
+stores** you decide. The names are those of the stores in your game.
 
-Choose **Put in the game**. This takes up to a minute, and the line below the bar says what is done now. The piece is in the shops the next time you play.
+Choose **Add to game**. This takes up to a minute, and the line below the bar says what is done now. The piece is in the shops the next time you play.
 
 ## Change or remove a piece
 
 **Edit** opens a piece again with everything you did. It stays the same item, so a piece you bought stays bought.
 
 **Remove** takes it out of the shops and the wardrobe and deletes its design. Before that, put on something else in the game and save. If
-you may want it again, choose **To library** instead.
+you may want it again, choose **Archive** instead.
 
 ## Export and import
 
@@ -217,7 +217,7 @@ you may want it again, choose **To library** instead.
 | `.asi` | Playing, without this program | Put it in the `plugins` folder your game runs with. In LarpMoreBetter it is `bin\plugins` |
 | `.clothing` | Changing the pieces, a backup, another PC | **Import** it in Vice Clothes |
 
-**Import** takes both kinds and puts them in the game of your target. In the library, **Add files** only keeps them. If a piece is there already, you choose: replace it, or keep both.
+**Import** takes both kinds and puts them in the game of your target. In the archive, **Add files** only keeps them. If a piece is there already, you choose: replace it, or keep both.
 
 For an `.asi` with clothes:
 
@@ -252,12 +252,12 @@ another PC. Put it beside `Vice Clothes.exe` as it is, and start the program. Th
 | No clothes at all | Look for `Vice Clothes` in VISE's log. It says why they are off, for example because of another version of the game. |
 | "Another mod has its own …" | Another mod changes the same table. Only one of them can be used. |
 | "GitHub cannot be reached" | See [Without internet](#without-internet). |
-| The target is not in the list | **Choose another folder…**, and choose the folder of your runner. **Which folder is it?** says how to recognize it. |
+| The target is not in the list | **Choose another folder…**, and choose the folder of your runner. **Which folder?** says how to recognize it. |
 
 ## Where everything is, and how to remove it
 
 The program is one file and installs nothing. Its data is in `%LOCALAPPDATA%\Vice Clothes`: settings, ViceRPF, what was read from the
-game, the library, the clothes without a target, and what a tool update replaced.
+game, the archive, the clothes without a target, and what a tool update replaced.
 
 In the folder of the target (`bin` in LarpMoreBetter) your clothes are:
 

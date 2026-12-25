@@ -550,9 +550,9 @@ fn each_step_says_what_is_done_and_only_goes_forward() {
     }
     tools.last("Putting the files in place…");
     let said = said.into_inner().unwrap();
-    assert_eq!(said[0].0, "Making the pictures: 0 of 2 done · Building the game’s lists of clothes: 0 of 3 done");
-    assert_eq!(said[3].0, "Making the pictures: 0 of 2 done");
-    assert_eq!(said[5].0, "Checking the new files…");
+    assert_eq!(said[0].0, "Pictures 0 of 2 · Game lists 0 of 3");
+    assert_eq!(said[3].0, "Pictures 0 of 2");
+    assert_eq!(said[5].0, "Checking…");
     assert!(said.is_sorted_by_key(|step| step.1) && said[0].1 == 0 && said[5].1 == 97, "{said:?}");
     assert!(said[..5].iter().all(|step| step.1 < step.2 && step.2 < 100), "{said:?}");
 }

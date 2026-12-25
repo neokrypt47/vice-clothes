@@ -18,7 +18,7 @@ is there the next time you play.
   outlines and cut-outs, with groups, undo and zoom.
 - **Alignment that knows the garment.** Chest, sleeve, thigh, name and number have their places, layers hold at the middle and the edges of
   the cloth, and sizes are in centimeters.
-- **A library** for all the outfits you have, also those from others. No game shows them until you put them in.
+- **An archive** for all your outfits, also those from others. They are not in the game until you add them.
 - **Paint it anywhere.** Save a blank laid flat as a PNG, paint it in any program, and load it again. It wraps around the garment as you
   painted it.
 - **All-over patterns** on the blanks: stripes, hoops, diagonals, checks, one color, or your own repeating picture, with separate
@@ -36,9 +36,9 @@ is there the next time you play.
 | --- | --- |
 | ![Stripes with a crest](docs/screenshots/pattern.png) | ![A citrus pattern](docs/screenshots/own-pattern.png) |
 
-| A design from layers | The library |
+| A design from layers | The archive |
 | --- | --- |
-| ![A crest made from layers](docs/screenshots/design.png) | ![Outfits in the library](docs/screenshots/library.png) |
+| ![A crest made from layers](docs/screenshots/design.png) | ![Outfits in the archive](docs/screenshots/library.png) |
 
 In these pictures the names of the stores are replaced by numbers. The clothes and logos are made up.
 
@@ -53,12 +53,12 @@ The game and its runners are not part of this project, and there is no help here
 
 ## Quick start
 
-1. Download `Vice-Clothes-1.2.0-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
+1. Download `Vice-Clothes-1.2.1-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
 2. Close the game and start `Vice Clothes.exe`. The program is not signed, so Windows may warn you about it. The checksum of
    the download is on the release page.
 3. Wait about a minute, once, while it gets [ViceRPF](https://github.com/0x000NULL/vicerpf) and reads the clothes from your game.
-4. Check the folder on the left, below **Target**. It has to be that of your runner; **Which folder is it?** explains it. If **Tools** opens by itself, install what it asks for.
-5. Choose **New piece**, pick a blank or another garment, add a color, a pattern and your design, give it a name and choose **Put in the game**.
+4. Check the folder on the left, below **Target**. It has to be that of your runner; **Which folder?** explains it. If **Tools** opens by itself, install what it asks for.
+5. Choose **New piece**, pick a blank or another garment, add a color, a pattern and your design, give it a name and choose **Add to game**.
 6. Start the game and go to one of the stores you chose.
 
 Everything else is in the [usage guide](docs/GUIDE.md).
@@ -67,7 +67,7 @@ Everything else is in the [usage guide](docs/GUIDE.md).
 
 Two sets to try the program with, 23 pieces each, one for every blank: [Harbor](../../releases/download/v1.2.0/Harbor.clothing), a seaside
 club in navy, cream and coral, and [Midnight](../../releases/download/v1.2.0/Midnight.clothing), neon and checkers on black. Drop a file on the
-**Library** page. Each piece can be opened and changed, so they also show how a design is made.
+**Archive** page. Each piece can be opened and changed, so they also show how a design is made.
 [More about the sets](docs/GUIDE.md#demo-outfits)
 
 <img src="docs/screenshots/demo-outfits.png" width="640" alt="All pieces of the two demo sets">

@@ -721,7 +721,7 @@ function footer(): void {
 
 async function addPicture(file: Blob, tile = false): Promise<void> {
   const picture = await createImageBitmap(file).catch(() => null)
-  if (!picture) throw new Error('This picture could not be read. Use a PNG, JPG or WebP file.')
+  if (!picture) throw new Error('Can’t read this picture. Use PNG, JPG or WebP.')
   const scale = Math.min(1, SIDE / Math.max(picture.width, picture.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(picture.width * scale))
@@ -750,7 +750,7 @@ async function saveTemplate(): Promise<void> {
   if (!to) return
   if (!to.toLowerCase().endsWith('.png')) to += '.png'
   await invoke('clothes_template', { to, picture: canvas.toDataURL('image/png').split(',')[1] })
-  say(`The template is in ${to}. Paint it, save it as a picture of the same size, and load it here.`)
+  say(`Saved: ${to}. Keep the picture’s size when you paint it.`)
 }
 
 /** A painted template takes the place of the pattern. */
@@ -764,13 +764,13 @@ async function loadPainted(file: File): Promise<void> {
   const shirt = shirtOf(who)
   if (!shirt) return
   const picture = await createImageBitmap(file).catch(() => null)
-  if (!picture) throw new Error('This picture could not be read. Use a PNG, JPG or WebP file.')
-  if (Math.abs(picture.width / picture.height - 1) > 0.01) throw new Error('A painted template is square. Save it as large as the template was, with nothing cut off.')
+  if (!picture) throw new Error('Can’t read this picture. Use PNG, JPG or WebP.')
+  if (Math.abs(picture.width / picture.height - 1) > 0.01) throw new Error('The template has to stay square. Save it in its original size.')
   const { canvas, ctx } = newCanvas(SIDE)
   ctx.drawImage(picture, 0, 0, SIDE, SIDE)
   const color = mainColor(paintOf(shirt, picture, SIDE / 4, newCanvas).getContext('2d')!.getImageData(0, 0, SIDE / 4, SIDE / 4).data)
   picture.close()
-  if (!color) throw new Error('There is nothing on the cloth in this picture. Paint inside the lines of the template.')
+  if (!color) throw new Error('Nothing is painted inside the lines.')
   studio.remember()
   // The lining gets the color of most of the cloth, unless the user or the other one's template chose it.
   const { sheets } = pattern
@@ -910,7 +910,7 @@ function wear(garment: Garment, color: GarmentColor): void {
       if (pattern && !(pattern.kind === 'plain' && pattern.bands[0].color === before.color.rgb)) areas[0].pattern = pattern
       if (pattern?.kind === 'sheet') {
         areas[0].pattern = { ...pattern, kind: 'plain', sheets: undefined }
-        if (pattern.sheets) say(`Your painted template only fits the ${before.garment.name}, so this one starts in its color.`)
+        if (pattern.sheets) say(`Your template only fits the ${before.garment.name}.`)
       }
       areas.forEach((area, i) => { if (i) area.items = draft!.areas[old.areas.findIndex(place => place.name === own.areas[i].name)]?.items ?? [] })
       draft.areas = areas
@@ -977,7 +977,7 @@ async function openPiece(id: string): Promise<void> {
 }
 
 async function discard(): Promise<boolean> {
-  if (draft && !await ask('Discard your draft?', [`${draft.name || 'The new piece'} ${draft.id ? 'stays as it was saved.' : 'is not saved yet.'}`], 'Discard')) return false
+  if (draft && !await ask('Discard your draft?', [`${draft.name || 'The new piece'} ${draft.id ? 'keeps its last saved version.' : 'is not saved.'}`], 'Discard')) return false
   draft = undefined
   editing = false
   studio.forget()
@@ -1069,18 +1069,18 @@ async function save(toLibrary = false): Promise<void> {
     studio.forget()
     bitmaps.clear()
     const section = all.sections.find(item => item.id === saved.section)?.name ?? ''
-    say(`${saved.name} is ${old ? 'changed' : 'ready'}. ${inLibrary ? 'It is in your library.' : list?.shelf ? 'Export it to use it in a game.' : `The next time you play, it is under ${section} at ${storeText(all, saved)}.`}`)
+    say(inLibrary ? `${saved.name} is in the archive.` : list?.shelf ? `${saved.name} is ready to export.` : `${saved.name} is in the game the next time you play: ${section}, ${storeText(all, saved)}.`)
   }, `${old ? 'Changing' : 'Making'} ${work.name.trim()}…`)
 }
 
-const IN_USE = 'If someone wears it in your save, let them put on something else and save first.'
+const IN_USE = 'If a character is wearing it, change their clothes and save first.'
 
 async function remove(id: string): Promise<void> {
   const inLibrary = view === 'library'
   const piece = shownList()?.pieces.find(item => item.id === id)
   const here = inLibrary && !list?.shelf && list?.pieces.some(item => item.id === id)
-  if (!piece || !await ask(`Remove ${piece.name}${inLibrary ? ' from the library' : ''}?`, here ? ['It stays in the game. Only the copy in your library is deleted.'] : inLibrary || list?.shelf ? ['Its design is deleted.']
-    : ['It is gone from the shops and the wardrobe the next time you play. Its design is deleted.', IN_USE], 'Remove')) return
+  if (!piece || !await ask(`Remove ${piece.name}${inLibrary ? ' from the archive' : ''}?`, here ? ['It stays in the game.'] : inLibrary || list?.shelf ? ['This deletes its design.']
+    : ['This also deletes its design.', IN_USE], 'Remove')) return
   await desk.run(async () => {
     await invoke('clothes_remove', { config: folderOf(inLibrary), ids: [id] })
     if (draft?.id === id && !!draft.library === inLibrary) draft = undefined
@@ -1094,14 +1094,14 @@ async function move(ids: string[], back: boolean): Promise<void> {
   if (!pieces.length || !list || list.shelf) return
   const one = pieces.length === 1
   const what = one ? pieces[0].name : `${pieces.length} pieces`
-  if (back && !await ask(`Take ${what} out of the game?`, [`${one ? 'It is' : 'They are'} gone from the shops and the wardrobe the next time you play, and ${one ? 'stays' : 'stay'} in your library.`, IN_USE], 'Take out')) return
+  if (back && !await ask(`Take ${what} out of the game?`, [`${one ? 'It stays' : 'They stay'} in the archive.`, IN_USE], 'Take out')) return
   // An open draft of one of them would be saved to where it no longer is.
   if (draft?.id && ids.includes(draft.id) && !await discard()) return
   await desk.run(async () => {
     hush()
     await invoke('clothes_move', { config: open.folder, ids: pieces.map(piece => piece.id), back })
-    say(back ? `${what} ${one ? 'is' : 'are'} only in your library now.` : `${what} ${one ? 'is' : 'are'} in the game the next time you play.`)
-  }, back ? `Taking out ${what}…` : `Putting ${what} in the game…`)
+    say(back ? `${what} ${one ? 'is' : 'are'} in the archive.` : `${what} ${one ? 'is' : 'are'} in the game the next time you play.`)
+  }, back ? `Taking out ${what}…` : `Adding ${what} to the game…`)
 }
 
 // ---- pieces as files ----
@@ -1149,16 +1149,15 @@ async function bringOut(chosen: string[]): Promise<void> {
   let to = await files.save({ defaultPath: `${pack ? 'Clothes - ' : ''}${name}.${end}`, filters: [{ name: pack ? 'Clothes for the game' : 'Custom clothing', extensions: [end] }] })
   if (!to) return
   if (!to.toLowerCase().endsWith(`.${end}`)) to += `.${end}`
-  const what = one ? `${pieces[0].name} is` : `${pieces.length} pieces are`
   if (!pack) {
     await invoke('clothes_export', { config, ids, to })
-    say(`${what} in ${to}`)
+    say(`Saved: ${to}`)
     return
   }
   await desk.run(async () => {
     hush()
     await invoke('clothes_export', { config, ids, to })
-    say(`${what} in ${to}. Put this file in the plugins folder a game runs with.${!inGame ? '' : ` The target you have open does not need it: ${one ? 'the piece is' : 'the pieces are'} there already.`}`)
+    say(`Saved: ${to}. It goes in the runner’s plugins folder${inGame ? ', but not in this target: its clothes are there already' : ''}.`)
   }, `Making ${to.split(/[\\/]/).pop()}…`)
 }
 
@@ -1166,7 +1165,7 @@ async function bringOut(chosen: string[]): Promise<void> {
 async function askSame(names: string[]): Promise<string> {
   const one = names.length === 1
   const { answer } = await put(`<h2 id="question">${one ? 'This piece is here already' : `${names.length} pieces are here already`}</h2><p>${safe(names.join(', '))}</p>
-    <p>${one ? 'Replacing it keeps what' : 'Replacing them keeps what'} you bought in your save. As ${one ? 'a new piece, it is' : 'new pieces, they are'} sold beside the ${one ? 'one' : 'ones'} you have.</p>
+    <p>Replace keeps what you bought in your save.</p>
     <footer><button value="">Cancel</button><button value="both">Keep both</button><button value="replace" class="go" autofocus>Replace</button></footer>`)
   return answer
 }
@@ -1184,7 +1183,7 @@ async function bringIn(some?: string[]): Promise<void> {
   await desk.run(async () => {
     hush()
     const came = await invoke<Piece[]>('clothes_import', { config, from, replace: how === 'replace' })
-    say(`${came.length === 1 ? `${came[0].name} is` : `${came.length} pieces are`} ${inLibrary ? 'in your library' : 'here'}.`)
+    say(`${came.length === 1 ? `${came[0].name} is` : `${came.length} pieces are`} ${inLibrary ? 'in the archive' : 'here'}.`)
   }, `Importing ${what}…`)
 }
 
@@ -1197,8 +1196,8 @@ export async function dropped(from: string[]): Promise<void> {
     const bytes = Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), char => char.charCodeAt(0))
     return addPicture(new Blob([bytes], { type: /^data:([^;]+)/.exec(data)?.[1] }))
   }
-  if (!packs.length) throw new Error('Only .clothing and .asi files can be added here. Pictures go on a print, in the step Design.')
-  if (editing) throw new Error('Go to your clothes or the library first, and drop the files there.')
+  if (!packs.length) throw new Error('Drop .clothing or .asi files here. Pictures go in the Design step.')
+  if (editing) throw new Error('Go to Your clothes or Archive first.')
   await bringIn(packs)
 }
 

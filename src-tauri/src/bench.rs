@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 
 use crate::{catalog, clothes, places::{Folder, game_exe}};
 
-pub const NO_GAME: &str = "The game was not found. Choose its folder on the left.";
+pub const NO_GAME: &str = "Game not found. Choose its folder on the left.";
 /// Built from plugin/CustomClothes.cpp. It sells the pieces.
 const PLUGIN: &[u8] = include_bytes!("../../plugin/CustomClothes.asi.bin");
 
@@ -30,11 +30,11 @@ pub fn place(folder: &Folder) -> Result<clothes::Place> {
 /// What is not there of all that the pieces are made from.
 pub fn missing(place: &clothes::Place) -> Option<&'static str> {
     if !place.tools.join(crate::tools::VICERPF).is_file() {
-        Some("ViceRPF is not there yet, which makes the files of the pieces. Get it under Tools.")
+        Some("ViceRPF is missing. Get it under Tools.")
     } else if !place.exe.is_file() {
         Some(NO_GAME)
     } else {
-        (!catalog::current(&place.tools, &place.game)).then_some("The game’s clothes were not read yet. Start this program again.")
+        (!catalog::current(&place.tools, &place.game)).then_some("The game’s clothes were not read yet. Restart this program.")
     }
 }
 

@@ -50,39 +50,39 @@ function drawSide(): void {
   const { root, game } = work.folder
   byId('side')!.innerHTML = `<p class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M14 6 4 12l4 9 5-3v16h14V18l5 3 4-9-10-6c-1 4-11 4-12 0z"/><path d="M20 13v19"/></svg>Vice<br>Clothes</p>
     <nav><button type="button" data-do="back"${on(!editing && view === 'clothes')}>Your clothes<span>${pieces || ''}</span></button>
-      <button type="button" data-do="library"${on(!editing && view === 'library')}>Library<span>${library || ''}</span></button>
+      <button type="button" data-do="library"${on(!editing && view === 'library')}>Archive<span>${library || ''}</span></button>
       <button type="button" data-do="new" id="clothes-new"${on(editing)}${ready ? inert() : ' disabled'}>${draft ? 'Your draft' : 'New piece'}</button></nav>
     <label for="place">Target</label><select id="place"${inert()}>${choices(folderChoices(), known.root)}</select>
-    <button type="button" class="plain" id="which">Which folder is it?</button>
-    <p id="where" title="${safe(root)}">${safe(root || 'No game shows these pieces. Export them, or choose the folder of your runner.')}</p>
+    <button type="button" class="plain" id="which">Which folder?</button>
+    <p id="where" title="${safe(root)}">${safe(root || 'Export only, no game.')}</p>
     ${game ? '' : `<button type="button" id="game"${inert()}>Choose the game’s folder</button>`}
     <button type="button" id="tools" aria-expanded="${toolsOpen()}" aria-controls="tool-list">Tools${news && `<mark>${news}</mark>`}</button>`
   drawTools()
 }
 
 const PURPOSE: Record<Tool['id'], string> = {
-  vise: 'Shows the pieces in the game and sells them in the shops. It is in the folder of the target.',
-  vicerpf: 'Makes the game’s files for the pieces. It is part of this program, and works unseen.',
+  vise: 'Loads your clothes in the game.',
+  vicerpf: 'Builds the game files.',
 }
 
 function condition({ have, latest, action }: Tool): string {
-  if (have === null) return latest ? `Not there. The newest is ${latest}` : 'Not there'
-  const version = have ? `Version ${have}` : 'Unknown version'
+  if (have === null) return 'Not installed'
+  const version = have || 'Unknown version'
   switch (action) {
-    case 'Repair': return `${version}, but files are missing`
-    case 'Update': return latest ? `${version}. The newest is ${latest}` : `${version} is too old`
-    default: return latest ? `${version}, the newest` : version
+    case 'Repair': return `${version} · files missing`
+    case 'Update': return latest ? version : `${version} · too old`
+    default: return latest ? `${version} · up to date` : version
   }
 }
 
 function drawTools(): void {
   const host = byId('tool-list')!
   host.hidden = !toolsOpen()
-  host.innerHTML = host.hidden ? '' : `<h2>Tools</h2><dl>${box.tools.map(tool => `<div><dt>${safe(tool.name)}</dt>
-      <dd><b${tool.needed ? ' class="bad"' : ''}>${safe(condition(tool))}</b><br>${PURPOSE[tool.id]} From ${safe(tool.page)}.</dd>
+  host.innerHTML = host.hidden ? '' : `<h2>Tools</h2><dl>${box.tools.map(tool => `<div><dt title="${safe(tool.page)}">${safe(tool.name)}</dt>
+      <dd><b${tool.needed ? ' class="bad"' : ''}>${safe(condition(tool))}</b><br>${PURPOSE[tool.id]}</dd>
       <dd class="row">${tool.back === null ? '' : `<button type="button" id="back-${tool.id}" data-back="${tool.id}"${inert()}>${tool.back ? `Back to ${safe(tool.back)}` : 'Undo'}</button>`}
-        ${tool.action ? `<button type="button" class="go" id="get-${tool.id}" data-get="${tool.id}"${inert()}>${tool.action === 'Repair' ? 'Repair' : safe(`${tool.action} ${tool.latest ?? ''}`.trim())}</button>` : ''}</dd></div>`).join('')}</dl>
-    <p class="row"><span class="grow">${asking ? 'Asking GitHub for newer versions…' : safe(box.failure)}</span>${asking ? '' : `<button type="button" id="look"${inert()}>Look for updates</button>`}</p>`
+        ${tool.action ? `<button type="button" class="go" id="get-${tool.id}" data-get="${tool.id}"${inert()}>${tool.action === 'Repair' ? 'Repair' : safe(tool.latest ? `${tool.action}${tool.action === 'Update' ? ' to' : ''} ${tool.latest}` : tool.action)}</button>` : ''}</dd></div>`).join('')}</dl>
+    <p class="row"><span class="grow">${asking ? 'Checking for updates…' : safe(box.failure)}</span>${asking ? '' : `<button type="button" id="look"${inert()}>Check for updates</button>`}</p>`
 }
 
 let pulling = 0
@@ -166,19 +166,16 @@ async function openFolder(places: () => Promise<Places>): Promise<void> {
 
 /** What the program knows, and how someone recognizes its folder. */
 const RUNNERS = [
-  ['LarpMoreBetter', 'The folder with <code>lmb.toml</code> and the folder <code>bin</code> in it. Its name is like LarpMoreBetter-0.8.0.'],
-  ['VODKA', 'The folder with <code>vodka.exe</code> in it.'],
+  ['LarpMoreBetter', 'The folder with <code>lmb.toml</code> and <code>bin</code>'],
+  ['VODKA', 'The folder with <code>vodka.exe</code>'],
 ]
 
 /** Explains the target, and lets someone choose one. Null: they did not. */
 async function askFolder(): Promise<string | null> {
   const { answer } = await put(`<h2 id="question">Which folder is the target?</h2>
-    <p>The folder of your runner, the program your game runs with. Your pieces go in there, and the shops of that game sell them.</p>
-    <h3>Runners that work</h3><dl class="runners">${RUNNERS.map(([name, folder]) => `<dt>${name}</dt><dd>${folder}</dd>`).join('')}</dl>
-    <p>A folder around it is fine, too. The program finds the runner in there.</p>
-    <p><b>Not the folder of the game</b>, the one with many <code>.rpf</code> files. If that is needed, there is a button for it on the left.</p>
-    <p>The runner needs VISE 0.9.10 or newer. If it is missing, <b>Tools</b> installs it.</p>
-    <p class="tip">Only want to make files for others? Take “None” from the list: your pieces are then only in this program, and you export them.</p>
+    <p>The folder of your runner, <b>not of the game</b> (the one with many <code>.rpf</code> files).</p>
+    <dl class="runners">${RUNNERS.map(([name, folder]) => `<dt>${name}</dt><dd>${folder}</dd>`).join('')}</dl>
+    <p class="tip">“None” is for exporting only.</p>
     <footer><button value="">Close</button><button value="yes" class="go"${running ? ' disabled' : ' autofocus'}>Choose a folder…</button></footer>`)
   return answer ? await pick({ title: 'Choose the folder of your runner', directory: true }) : null
 }
@@ -224,7 +221,7 @@ async function changeTool(id: string, back: boolean): Promise<void> {
     // The clothes are read with ViceRPF, so with another one they may be others.
     if (id === 'vicerpf') forget()
     const have = box.tools.find(tool => tool.id === id)?.have
-    say(!back ? `${before.name} ${have ?? ''} is ready.` : have ? `${before.name} is ${have} again.` : `${before.name} was taken away again.`)
+    say(!back ? `${before.name} ${have ?? ''} is ready.` : have ? `${before.name} is ${have} again.` : `${before.name} is removed.`)
     toolsShown = true
   }, back ? `Putting ${before.name} back…` : `Getting ${before.name}…`)
 }

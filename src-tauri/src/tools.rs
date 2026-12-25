@@ -145,7 +145,7 @@ fn beside(dir: &Path, id: Id, than: Option<&str>) -> Option<(String, std::path::
 /// The newest package from GitHub, else one beside this program that is newer than what is there.
 fn package(id: Id, have: Option<&str>, share: u64) -> Result<(String, Files)> {
     let name = id.name();
-    show(&format!("Looking for the newest {name}…"), None, None);
+    show(&format!("Checking for {name}…"), None, None);
     let online = || {
         let release = latest(id)?;
         let text = format!("Downloading {name} {}…", release.version);
@@ -159,7 +159,7 @@ fn package(id: Id, have: Option<&str>, share: u64) -> Result<(String, Files)> {
             return Err(if offline { anyhow!("{error} Without internet, put {}.zip beside this program and start it again.", id.package("…")) } else { error });
         };
         ensure!(fs::metadata(&path)?.len() <= LIMIT, "This file is too large: {}", path.display());
-        show(&format!("Reading {name} {version} beside this program…"), Some(share), None);
+        show(&format!("Reading {name} {version}…"), Some(share), None);
         Ok((version, fs::read(path)?))
     })?;
     let files = unpack(&bytes, &id.package(&version))?;
@@ -531,7 +531,7 @@ fn use_vicerpf(data: &Path, place: &clothes::Place, exe: Vec<u8>, version: &str,
     let work = tempfile::Builder::new().prefix("clothing-").tempdir()?;
     fs::write(work.path().join(VICERPF), &exe)?;
     let from = if read_game(place, &work.path().join(VICERPF), from, 80)? { 80 } else { from };
-    let text = format!("Trying out ViceRPF {version}…");
+    let text = format!("Testing ViceRPF {version}…");
     show(&text, Some(from), None);
     clothes::try_out(place, &exe, &|step| {
         let part = |p: u64| from + p * (100 - from) / 100;
@@ -545,7 +545,7 @@ fn update(data: &Path, id: Id, config: &Folder) -> Result<()> {
     let place = bench::place(config)?;
     ensure!(root.is_dir(), "This folder is not there: {}", root.display());
     if id == Id::Vicerpf {
-        ensure!(place.exe.is_file(), "Choose the game’s folder first. A new ViceRPF is tried out with the game’s files before it is used.");
+        ensure!(place.exe.is_file(), "Choose the game’s folder first. ViceRPF is tested with it.");
     } else {
         drop(hold(&root)?); // Before the download, not after it.
     }

@@ -174,13 +174,13 @@ export function lacking(catalog: Catalog, draft: Draft): [Step, string] | null {
   if (pattern?.kind === 'picture' && !pattern.src) return ['garment', 'Choose the picture for your pattern.']
   if (pattern?.kind === 'sheet' && !pattern.sheets?.m && !pattern.sheets?.f) return ['garment', 'Load your painted template.']
   const empty = found.garment.shape ? -1 : draft.areas.findIndex(area => area.mode === 'picture' && !unchanged(area) && !shows(area.items) && !shows(area.other ?? []))
-  if (empty >= 0) return ['design', draft.areas.length > 1 ? `Add something to print ${empty + 1}, or choose something else for it.` : 'Add a shape, letters or a picture.']
+  if (empty >= 0) return ['design', draft.areas.length > 1 ? `Print ${empty + 1} is empty.` : 'Add a shape, letters or a picture.']
   const half = draft.areas.findIndex(area => area.mode === 'picture' && !unchanged(area) && area.other && (!shows(area.other) || !shows(area.items)))
-  if (half >= 0) return ['design', 'One of the two prints is still empty. Use “Copy” to start with the same one.']
-  if (draft.areas.every(area => area.mode === 'keep')) return ['design', 'Change at least one print. Else it is the same as the game’s.']
+  if (half >= 0) return ['design', 'One of the two prints is empty. “Copy” fills it.']
+  if (draft.areas.every(area => area.mode === 'keep')) return ['design', 'Change at least one print.']
   if (!draft.name.trim()) return ['shop', 'Give it a name.']
-  if (draft.name.includes('~')) return ['shop', 'The game does not show the sign ~ in names.']
-  if (!Number.isInteger(draft.price) || draft.price < 1 || draft.price > 1000000) return ['shop', 'The price can be from $1 to $1,000,000.']
+  if (draft.name.includes('~')) return ['shop', 'The name can’t have a ~.']
+  if (!Number.isInteger(draft.price) || draft.price < 1 || draft.price > 1000000) return ['shop', 'Price: $1 to $1,000,000.']
   if (!sectionsFor(catalog, draft.base).some(section => section.id === draft.section)) return ['shop', 'Choose a category.']
   if (draft.stores && !draft.stores.length) return ['shop', 'Choose a store.']
   const lists = draft.stores && catalog.stores.filter(store => draft.stores!.includes(storeId(store)))

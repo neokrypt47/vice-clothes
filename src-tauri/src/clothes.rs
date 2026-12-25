@@ -695,15 +695,15 @@ impl<'a> Tools<'a> {
         let (pictures, lists) = (self.pictures.load(Ordering::Relaxed), TABLE_SHARES.len());
         let mut text = vec![];
         if done.pictures < pictures {
-            text.push(format!("Making the pictures: {} of {pictures} done", done.pictures));
+            text.push(format!("Pictures {} of {pictures}", done.pictures));
         }
         if done.lists < lists {
-            text.push(format!("Building the game’s lists of clothes: {} of {lists} done", done.lists));
+            text.push(format!("Game lists {} of {lists}", done.lists));
         }
         let all = pictures * 2 + TABLE_SHARES.iter().sum::<usize>();
         // The last bit is for putting the files in place.
         let percent = |share: usize| (share * 97 / all).min(97) as u64;
-        (self.say)(&Step { text: if text.is_empty() { "Checking the new files…".into() } else { text.join(" · ") }, percent: percent(done.share), until: percent(done.share + 5) });
+        (self.say)(&Step { text: if text.is_empty() { "Checking…".into() } else { text.join(" · ") }, percent: percent(done.share), until: percent(done.share + 5) });
     }
 
     /// One of the parts at the end.
@@ -868,9 +868,9 @@ fn check(piece: &Piece, catalog: &Catalog) -> Result<()> {
         let base = catalog.item(who, base).context("This garment is not in the game.")?;
         ensure!(base.areas.len() == piece.areas.len(), "Choose the garment again.");
         ensure!(base.copy.is_none() || piece.areas.iter().any(|a| a.mode == Mode::Picture), "Add a picture.");
-        ensure!(section.like.get(who).is_some(), "This category has nothing for {}. Choose another one, or make it for the others.",
+        ensure!(section.like.get(who).is_some(), "This category has nothing for {}.",
             people(who));
-        ensure!(!lists(piece, catalog, section, who).is_empty(), "None of these stores sells clothes for {}. Choose another one.",
+        ensure!(!lists(piece, catalog, section, who).is_empty(), "None of these stores sells clothes for {}.",
             people(who));
     }
     ensure!(piece.thumb.as_ref().is_none_or(|t| t.len() < 200_000 && t.starts_with("data:image/")), "Unexpected picture");
@@ -878,7 +878,7 @@ fn check(piece: &Piece, catalog: &Catalog) -> Result<()> {
         ensure!((0.25..=3.0).contains(&area.size), "Unexpected size");
         ensure!(area.mode != Mode::Picture || area.m.is_some() || area.f.is_some(), "Add a picture.");
     }
-    ensure!(piece.areas.iter().any(|a| a.mode != Mode::Keep), "Add a picture first. Else it is the same as the game's.");
+    ensure!(piece.areas.iter().any(|a| a.mode != Mode::Keep), "Change at least one print.");
     Ok(())
 }
 
@@ -954,7 +954,7 @@ fn make(root: &Path, tools: &Tools, catalog: &Catalog, pieces: &[Piece], picture
     if lines.is_empty() {
         return Ok(files);
     }
-    ensure!(lines.len() <= MAX_ITEMS, "There is room for {MAX_ITEMS} items, and most pieces are two: one for men, one for women. Remove one first.");
+    ensure!(lines.len() <= MAX_ITEMS, "The limit is {MAX_ITEMS} items, and a piece for men and women counts as two. Take one out first.");
     let numbers: BTreeSet<_> = pieces.iter().flat_map(|p| p.base.each().map(|(who, _)| number(p, who)).collect::<Vec<_>>()).collect();
     ensure!(numbers.len() == lines.len(), "Two pieces have the same number.");
 
@@ -1188,7 +1188,7 @@ fn apply(place: &Place, pieces: &[Piece], pictures: &BTreeMap<String, Picture>, 
         let path = root.join(table);
         if path.is_file() {
             ensure!(owned.files.get(table) == Some(&sha(&fs::read(&path)?)),
-                "Another mod has its own {}. Both cannot work together, so nothing was changed.", path.file_name().unwrap_or_default().to_string_lossy());
+                "Another mod has its own {}. Nothing was changed.", path.file_name().unwrap_or_default().to_string_lossy());
         }
     }
     let work = tempfile::Builder::new().prefix(WORK).tempdir()?;
@@ -1406,27 +1406,27 @@ fn list(place: &Place, with_catalog: bool) -> Result<Clothes> {
                 continue;
             }
             if place.prepare && plugin == PLUGIN && !parked(&plugins, plugin) {
-                adds.push(format!("plugins\\{plugin}, which {what}"));
+                adds.push(format!("plugins\\{plugin}"));
             } else {
                 problem = Some(format!("plugins\\{plugin} is off or missing. It {what}."));
             }
         }
     }
     if !place.shelf && let Some(old) = old_vise(root) {
-        problem = Some(format!("This folder has VISE {old}. Custom clothes need {}.{}.{} or newer. {}", VISE[0], VISE[1], VISE[2], place.vise));
+        problem = Some(format!("VISE {old} is too old. {}.{}.{} or newer is needed. {}", VISE[0], VISE[1], VISE[2], place.vise));
     } else if place.prepare && !root.join("vise_core.dll").is_file() {
-        problem = Some(format!("This folder has no VISE. Custom clothes need {}.{}.{} or newer. {}", VISE[0], VISE[1], VISE[2], place.vise));
+        problem = Some(format!("VISE is missing. {}.{}.{} or newer is needed. {}", VISE[0], VISE[1], VISE[2], place.vise));
     }
     if problem.is_none() && let Some(pack) = pack_here(root)?.filter(|p| p.active) {
         problem = Some(pack.in_the_way());
     }
     let mut notes = vec![];
     if !adds.is_empty() {
-        notes.push(format!("The first piece you make here also adds {}.", adds.join(" and ")));
+        notes.push(format!("The first piece also adds {}.", adds.join(" and ")));
     }
     // LarpMoreBetter pauses VISE this way.
     if place.prepare && !root.join("xinput1_4.dll").is_file() && root.join("xinput1_4.dll.off").is_file() {
-        notes.push("VISE is paused here. Turn it on again to see the pieces in the game.".to_owned());
+        notes.push("VISE is off. Turn it on to see your clothes.".to_owned());
     }
     let note = (problem.is_none() && !notes.is_empty()).then(|| notes.join(" "));
     let ready = tools.join("catalog.json").is_file();
@@ -1677,7 +1677,7 @@ fn dropped(from: &Path) -> Result<String> {
         [b'B', b'M', ..] => "bmp",
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
         [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', ..] => "avif",
-        _ => anyhow::bail!("This picture could not be read. Use a PNG, JPG or WebP file."),
+        _ => anyhow::bail!("Can’t read this picture. Use PNG, JPG or WebP."),
     };
     Ok(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
 }

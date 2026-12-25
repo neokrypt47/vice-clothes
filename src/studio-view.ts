@@ -88,7 +88,7 @@ export function renderPalette({ tab, query, font }: Studio): string {
       <div class="roll" id="studio-shapes">${renderShapes(query)}</div>`
     : tab === 'letters' ? `<div class="row"><select id="studio-font" data-layer="next-font" aria-label="Font">${choices(fonts.map((name): [string, string] => [name, name]), font)}</select>${does('l-words', 'Add text')}</div>
       <div class="roll"><div class="signs" style="font-family:'${safe(font)}'">${SIGNS.map(text => `<button type="button" data-do="l-letter" data-id="${safe(text)}" aria-label="${safe(`Add ${text}`)}">${safe(text)}</button>`).join('')}</div></div>`
-      : `<p class="tip">Fills what is selected. With nothing selected, it adds a square of it.</p>
+      : `<p class="tip">Fills the selected layer, or adds a square.</p>
       <div class="roll"><div class="cloths">${textures.map(([id, name]) => `<button type="button" data-do="l-texture" data-id="${id}"><canvas width="96" height="96" data-texture="${id}" aria-hidden="true"></canvas>${safe(name)}</button>`).join('')}</div></div>`
   return `${does('l-picture', 'Add picture…', '', 'wide')}${oneOf('l-tab', 'What to add', [['shapes', 'Shapes'], ['letters', 'Letters'], ['textures', 'Textures']], tab, 'tab')}${inside}`
 }
@@ -111,7 +111,7 @@ export function renderAlign(studio: Studio, print: Print): string {
   const at = (how: string, picture: keyof typeof ICONS, name: string) => sign('align', picture, name, !some, ` data-id="${how}"`)
   const others = print.places.filter(place => place.index !== print.index)
   return `${spots.map(({ name: piece, spots: all }, i) => `<div class="row spots">${spots.length > 1 ? `<b>${safe(piece)}</b>` : ''}${all.map(spot =>
-    `<button type="button" data-do="l-spot" data-index="${i}" data-id="${spot.id}"${some ? '' : ' disabled'} title="${safe(`Puts ${name} there, as large as it usually is`)}">${safe(spot.name)}</button>`).join('')}</div>`).join('')}
+    `<button type="button" data-do="l-spot" data-index="${i}" data-id="${spot.id}"${some ? '' : ' disabled'} title="${safe(`Puts ${name} there in the usual size`)}">${safe(spot.name)}</button>`).join('')}</div>`).join('')}
     <div class="row"><select data-layer="frame" aria-label="Line up">${choices(targets, targets.some(([id]) => id === frame) ? frame : targets[0][0])}</select>
       <span class="signs-row">${at('left', 'left', 'To the left edge')}${at('center', 'center', 'To the middle, across')}${at('right', 'right', 'To the right edge')}</span>
       <span class="signs-row">${at('top', 'top', 'To the top')}${at('middle', 'middle', 'To the middle, up and down')}${at('bottom', 'bottom', 'To the bottom')}</span>
@@ -125,7 +125,7 @@ export function renderAlign(studio: Studio, print: Print): string {
 export const layerName = (item: Item) => item.kind === 'picture' ? 'Picture' : item.kind === 'text' ? item.text?.trim() || 'Text' : shapeOf(item.shape)?.name ?? 'Shape'
 
 export function renderLayers(items: Item[], picked: Item[]): string {
-  if (!items.length) return '<p class="tip">Nothing on it yet. Add a shape, letters or a picture. You can also paste a picture or text, or drop a file here.</p>'
+  if (!items.length) return '<p class="tip">Add a shape, letters or a picture, or drop one here.</p>'
   // What is on top comes first.
   return `<ul class="layers">${items.map((item, i) => {
     const name = layerName(item)
@@ -187,8 +187,8 @@ export function renderTools(studio: Studio, print: Print): string {
 function printPart({ blank, wide, mode, size, who, both, split, copy, items, pair }: Print): string {
   const theirs = who === 'm' ? 'women' : 'men'
   const parts = [
-    items.length ? '<p class="tip">Select a layer to change it. Shift adds more, or drag around them.</p>' : '',
-    pair ? '<p class="tip">On this garment both sides share one print, so the other side shows it mirrored.</p>' : '',
+    items.length ? '<p class="tip">Click a layer to change it. Shift selects more.</p>' : '',
+    pair ? '<p class="tip">The other side shows it mirrored.</p>' : '',
     !blank && mode === 'picture' && !wide ? `<label class="slider"><span>Size on the garment</span><input type="range" min="40" max="200" step="1" value="${Math.round(size * 100)}" data-layer="size" data-unit="%" aria-label="Size on the garment"><output>${Math.round(size * 100)}%</output></label>` : '',
     !blank && mode === 'picture' && both ? tick('split', 'Men and women have different prints', split) : '',
     copy ? does('l-copy', `Copy the ${theirs}’s`) : '',
@@ -205,7 +205,7 @@ export function renderStudio(studio: Studio, print: Print, stage: string, rgb: s
   return `<div class="studio"><section class="palette" aria-label="Add">${renderPalette(studio)}</section>
     <section class="table" aria-label="Print">
       <div class="row">${tabs}${blank ? '' : oneOf('mode', 'What is printed here', MODES, mode, 'mode', ` data-area="${index}"`)}${split ? oneOf('l-side', 'Whose print', [['m', people.m], ['f', people.f]], who, 'whose') : ''}</div>
-      ${blank ? '' : `<p class="tip">${wide ? 'This is the whole garment laid flat. ' : ''}${mode === 'picture' ? 'The faint picture is the game’s print. What you make here is there on the garment.' : 'Add something, and it takes the place of the game’s print.'}</p>`}
+      ${blank ? '' : `<p class="tip">${wide ? 'The whole garment, laid flat. ' : ''}${mode === 'picture' ? 'The faint picture is the original print.' : 'What you add replaces the original print.'}</p>`}
       <div class="row bar" id="studio-bar">${renderBar(studio)}</div>
       <div class="mat"><canvas id="studio-print" data-rgb="${safe(rgb)}" width="640" height="640" tabindex="0" aria-label="The print. Move what is selected with the arrow keys."></canvas></div>
       <div id="studio-align">${renderAlign(studio, print)}</div></section>

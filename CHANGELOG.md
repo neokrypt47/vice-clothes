@@ -1,5 +1,10 @@
 # Changes
 
+## 1.2.1
+
+- The library is called **Archive** now, and **Put in the game** is **Add to game**
+- Much shorter texts everywhere
+
 ## 1.2.0
 
 - **Library:** a page for all outfits you have, without any game showing them. Add files from others, and put pieces in the game or take
