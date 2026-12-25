@@ -224,7 +224,7 @@ fn shelf(dir: &Path) -> Place {
     let tools = dir.join("tools");
     fs::create_dir_all(&tools).unwrap();
     fs::write(tools.join("catalog.json"), CATALOG).unwrap();
-    Place { root: dir.to_owned(), game: PathBuf::new(), stores: String::new(), exe: PathBuf::new(), tools, shelf: true, prepare: false, vise: "" }
+    Place { root: dir.to_owned(), game: PathBuf::new(), stores: String::new(), exe: PathBuf::new(), tools, shelf: true, library: false, prepare: false, vise: "" }
 }
 
 fn picture(shade: u8) -> Vec<u8> {
@@ -288,7 +288,7 @@ fn a_piece_goes_from_one_folder_to_another() {
     assert_eq!((pieces.len(), pieces.iter().find(|p| p.id == first.id).unwrap().price), (4, 99));
     assert_eq!(files(&to.root).len(), 3);
     for piece in pieces {
-        remove(&to, &piece.id).unwrap();
+        remove(&to, std::slice::from_ref(&piece.id)).unwrap();
     }
     assert!(files(&to.root).is_empty());
 }
@@ -455,7 +455,7 @@ fn a_bad_file_changes_nothing() {
 fn real_pieces() {
     let var = |n: &str| PathBuf::from(std::env::var(n).unwrap());
     let (root, game) = (var("CLOTHES_ROOT"), var("CLOTHES_GAME"));
-    let place = Place { tools: root.join("tools/clothes"), root: root.clone(), exe: var("CLOTHES_EXE"), stores: "data".into(), game, shelf: false, prepare: false, vise: "" };
+    let place = Place { tools: root.join("tools/clothes"), root: root.clone(), exe: var("CLOTHES_EXE"), stores: "data".into(), game, shelf: false, library: false, prepare: false, vise: "" };
     let tables = serde_json::from_slice::<Catalog>(&fs::read(place.tools.join("catalog.json")).unwrap()).unwrap().tables;
     let started = std::time::Instant::now();
     let pieces = read_pieces(&root).unwrap();
@@ -495,7 +495,7 @@ fn real_pieces() {
     let state = || -> BTreeMap<String, String> { serde_json::from_slice::<Owned>(&fs::read(root.join(OWNED)).unwrap()).unwrap().files };
     let before = state();
     for piece in &pieces {
-        remove(&place, &piece.id).unwrap();
+        remove(&place, std::slice::from_ref(&piece.id)).unwrap();
     }
     assert!(state().is_empty(), "{:?}", state());
     let started = std::time::Instant::now();
@@ -511,7 +511,7 @@ fn real_pieces() {
     if let Ok(stays) = std::env::var("CLOTHES_KEEP") {
         fs::write(root.join(KEPT), format!("{:08X} 12345678\n", joaat(&format!("{stays}_m")))).unwrap();
         for piece in read_pieces(&root).unwrap().iter().filter(|p| p.id != stays) {
-            remove(&place, &piece.id).unwrap();
+            remove(&place, std::slice::from_ref(&piece.id)).unwrap();
         }
         assert_eq!(fs::read_dir(root.join(HOME)).unwrap().count(), 3, "only that piece, the list and the checksums are left");
         assert_eq!(fs::read_dir(root.join(TEXTURES)).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("clothes-")).count(), 0);
@@ -532,4 +532,94 @@ fn a_template_is_only_written_as_a_picture() {
     assert!(fs::read(&to).unwrap().ends_with(b"rest"));
     assert!(template(&dir.path().join("a.exe"), &picture).is_err() && template(&to, &STANDARD.encode("text")).is_err() && template(&to, "?").is_err());
     assert!(fs::read(&to).unwrap().ends_with(b"rest"));
+}
+
+#[test]
+fn each_step_says_what_is_done_and_only_goes_forward() {
+    let said = Mutex::new(vec![]);
+    let say = |step: &Step| said.lock().unwrap().push((step.text.clone(), step.percent, step.until));
+    let dir = tempfile::tempdir().unwrap();
+    let place = shelf(dir.path());
+    let tools = Tools { pictures: AtomicUsize::new(2), say: &say, ..Tools::of(&place) };
+    tools.step(|_| ());
+    for share in TABLE_SHARES {
+        tools.step(|done| { done.lists += 1; done.share += share });
+    }
+    for _ in 0..2 {
+        tools.step(|done| { done.pictures += 1; done.share += 2 });
+    }
+    tools.last("Putting the files in place…");
+    let said = said.into_inner().unwrap();
+    assert_eq!(said[0].0, "Making the pictures: 0 of 2 done · Building the game’s lists of clothes: 0 of 3 done");
+    assert_eq!(said[3].0, "Making the pictures: 0 of 2 done");
+    assert_eq!(said[5].0, "Checking the new files…");
+    assert!(said.is_sorted_by_key(|step| step.1) && said[0].1 == 0 && said[5].1 == 97, "{said:?}");
+    assert!(said[..5].iter().all(|step| step.1 < step.2 && step.2 < 100), "{said:?}");
+}
+
+#[test]
+fn an_older_plugin_is_replaced_with_the_next_piece() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = Place { prepare: true, stores: "data".into(), game: dir.path().join("game"), ..shelf(dir.path()) };
+    fs::create_dir_all(dir.path().join("game/data")).unwrap();
+    fs::create_dir_all(dir.path().join("plugins")).unwrap();
+    fs::write(place.tools.join(PLUGIN), "new").unwrap();
+    let added = || { let mut folder = BTreeMap::new(); prepare(&place, &mut folder).unwrap(); folder };
+    let whole = BTreeMap::from([(format!("plugins/{PLUGIN}"), b"new".to_vec())]);
+    assert_eq!(added(), whole);
+    fs::write(dir.path().join("plugins").join(PLUGIN), "older").unwrap();
+    assert_eq!(added(), whole);
+    commit(dir.path(), whole, vec![]).unwrap();
+    assert!(added().is_empty());
+}
+
+#[test]
+fn the_library_keeps_pieces_that_are_not_in_the_folder() {
+    let (one, two, three) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (from, place, library) = (shelf(one.path()), shelf(two.path()), Place { library: true, ..shelf(three.path()) });
+    let ids = [10, 40].map(|shade| save(&from, draft(&format!("Shirt {shade}"), shade), DRAWN.into()).unwrap().id);
+    let file = one.path().join("Clothes - Summer.clothing");
+    export(&from, &ids, &file).unwrap();
+    import(&library, &[file], false).unwrap();
+    assert_eq!(list(&library, false).unwrap().from, ids.iter().map(|id| (id.clone(), "Summer".to_owned())).collect());
+    assert!(read_pieces(&place.root).unwrap().is_empty());
+
+    // In the folder they are the same items, and the library still has them.
+    let json = |place: &Place| serde_json::to_string(&read_pieces(&place.root).unwrap()).unwrap();
+    enable(&library, &place, &ids).unwrap();
+    assert_eq!((json(&place), files(&place.root)), (json(&library), files(&library.root)));
+    // What was changed there comes back with it, in the same group.
+    let mut piece = read_pieces(&place.root).unwrap().remove(0);
+    (piece.price, piece.tile) = (99, draft("", 70).tile);
+    let piece = save(&place, piece, DRAWN.replace("size\":1", "size\":2")).unwrap();
+    put_away(&library, &place, std::slice::from_ref(&piece.id)).unwrap();
+    assert_eq!(read_pieces(&place.root).unwrap().len(), 1);
+    let there = read_pieces(&library.root).unwrap();
+    assert!(there.len() == 2 && there.iter().any(|p| p.id == piece.id && p.price == 99 && p.tile == piece.tile));
+    assert!(fs::read_to_string(library.root.join(HOME).join(&piece.id).join("design.json")).unwrap().contains("size\":2"));
+    assert_eq!(files(&library.root).len(), 4, "the old tile is gone");
+    assert_eq!(list(&library, false).unwrap().from[&piece.id], "Summer");
+
+    // One of the user's own has no file, and a missing one changes nothing.
+    let own = save(&place, draft("Mine", 100), DRAWN.into()).unwrap().id;
+    let before = json(&place);
+    assert!(put_away(&library, &place, &[own.clone(), "gone".into()]).is_err());
+    assert_eq!((json(&place), read_pieces(&library.root).unwrap().len()), (before, 2));
+    put_away(&library, &place, &[own.clone(), ids[1].clone()]).unwrap();
+    assert!(read_pieces(&place.root).unwrap().is_empty() && files(&place.root).is_empty());
+    assert!(!list(&library, false).unwrap().from.contains_key(&own));
+    remove(&library, &[ids[0].clone(), own]).unwrap();
+    assert_eq!(read_pieces(&library.root).unwrap().len(), 1);
+}
+
+#[test]
+fn only_a_picture_can_be_dropped_on_a_print() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.png");
+    fs::write(&file, picture(9)).unwrap();
+    assert!(dropped(&file).unwrap().starts_with("data:image/png;base64,iVBOR"));
+    fs::write(&file, b"some text that is not a picture").unwrap();
+    assert!(dropped(&file).unwrap_err().to_string().contains("PNG, JPG or WebP"));
+    assert!(dropped(&dir.path().join("gone.png")).is_err());
+    assert!(dropped(dir.path()).is_err());
 }

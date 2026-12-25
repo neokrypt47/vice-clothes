@@ -16,6 +16,9 @@ use crate::{Answer, aside, data};
 pub struct Folder {
     pub root: PathBuf,
     pub game: PathBuf,
+    /// Not the pieces of this folder, but those of the library.
+    #[serde(default, skip_serializing)]
+    pub library: bool,
 }
 
 // Files of the flat kind. Other programs gave them these names, and it is known by nothing else.
@@ -124,7 +127,7 @@ fn is_game(dir: &Path) -> bool {
 fn flat_settings(file: &Path) -> Option<Folder> {
     let value: serde_json::Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
     let path = |name: &str| value["paths"][name].as_str().map(PathBuf::from);
-    Some(Folder { root: path("larpExe")?.parent()?.to_owned(), game: path("gameDir").unwrap_or_default() })
+    Some(Folder { root: path("larpExe")?.parent()?.to_owned(), game: path("gameDir").unwrap_or_default(), library: false })
 }
 
 /// Also if one is written with other slashes or letters.
@@ -163,7 +166,7 @@ fn find(settings: &Settings, near: &[PathBuf], configs: &[PathBuf]) -> Vec<Folde
         let own = if is_nested(&root) { lmb_game(&root) } else { flat_settings(&root.join(FLAT_SETTINGS)).map(|c| c.game) };
         let game = own.into_iter().chain(known.iter().filter(|k| same(&k.root, &root)).map(|k| k.game.clone()))
             .chain([settings.game.clone(), root.join("game")]).find(|game| is_game(game)).unwrap_or_default();
-        places.push(Folder { root, game });
+        places.push(Folder { root, game, library: false });
     }
     // One game is enough for all of them.
     if let Some(game) = places.iter().map(|p| p.game.clone()).find(|g| !g.as_os_str().is_empty()) {

@@ -4,7 +4,7 @@ import test from 'node:test'
 const {
   design, findColor, hasBoth, lead, missing, moveItem, newAreas, pickGarments, sameLayout, secondItems, sectionsFor, shownOn, storeText, unchanged, usable,
 } = await import('../src/clothes.ts')
-const { renderExport, renderGarments, renderPage } = await import('../src/view.ts')
+const { batches, renderExport, renderGarments, renderPage } = await import('../src/view.ts')
 
 const area = (picture, box, more = {}) => ({ layers: [0], picture, box, ...more })
 const base = (item, areas, more = {}) => ({ item, preset: '0x1', section: 'tees', areas, ...more })
@@ -33,8 +33,10 @@ const draft = (color, more = {}) => {
   return { id: '', name: 'Mine', price: 20, base: { m: items.m?.item ?? null, f: items.f?.item ?? null }, section: 'tees', stores: null, areas, ...more }
 }
 const page = (more = {}, editing = true) => renderPage({
-  list: { ready: true, problem: null, pieces: [], catalog: null }, catalog, problem: '', status: '', locked: false, choosing: false, filter: { type: 'all', query: '' }, shown: 24, ...more,
+  list: { ready: true, problem: null, pieces: [], catalog: null }, view: 'clothes', step: 'garment', catalog, problem: '', status: '', locked: false, choosing: false, filter: { type: 'all', query: '' }, shown: 24, ...more,
 }, editing)
+const studio = (more = {}) => ({ tab: 'shapes', query: '', font: 'Impact', picked: [], side: 0, frame: 'cloth', guides: true, hold: true, undo: false, redo: false, paste: false, spots: [], scale: null, ...more })
+const print = (more = {}) => ({ index: 0, items: [], places: [{ index: 0, name: 'Print 1', count: 0 }], blank: false, wide: false, mode: 'picture', size: 1, who: 'm', both: true, split: false, copy: false, pair: false, ...more })
 
 test('a garment is found by its item numbers, also one with a different number of prints', () => {
   assert.equal(findColor(catalog, { m: '0x0A', f: '0x0B' })?.garment.name, 'Tee')
@@ -73,7 +75,7 @@ test('it says what is missing before anything is made', () => {
   assert.match(wrong(tee, { stores: ['0x3'] }), /for women/)
   assert.equal(wrong(tee, { stores: ['0x3', '0x4'] }), '')
   assert.match(wrong(jersey), /One of the two/)
-  assert.match(wrong(tee, { areas: [{ mode: 'picture', size: 1, items: [], other: null }] }), /Add a picture/)
+  assert.match(wrong(tee, { areas: [{ mode: 'picture', size: 1, items: [], other: null }] }), /Add a shape/)
   assert.match(wrong(tee, { areas: [{ mode: 'keep', size: 1, items: [], other: null }] }), /at least one/)
 })
 
@@ -104,11 +106,15 @@ test('the page shows the steps, keeps names as text and stops while something ru
   const html = page({ draft: draft(cap, { name: '"><img src=x>', section: 'tees' }) })
   assert.doesNotMatch(html, /<img|<Red>/)
   assert.match(html, /Men get the closest one: Other Cap/)
-  assert.match(html, /id="clothes-save">/)
-  assert.match(page({ draft: draft(tee), locked: true }), /id="clothes-save" disabled/)
-  assert.match(page({ draft: draft(jersey) }), /data-area="0" data-side="1">Copy the men’s/)
-  assert.match(page({ draft: draft(jersey) }), /data-side="0" hidden>Copy the women’s/)
-  assert.doesNotMatch(page({ draft: draft(odd) }), /has a different print/)
+  assert.match(html, /id="clothes-save" data-save>/)
+  assert.match(page({ draft: draft(tee), locked: true }), /id="clothes-save" data-save disabled/)
+  const design = more => page({ draft: draft(jersey), step: 'design', studio: studio(), print: print(more) })
+  assert.match(design({ copy: true, who: 'f', split: true }), /data-do="l-copy">Copy the men’s/)
+  assert.match(design({}), /data-layer="split">/)
+  assert.doesNotMatch(design({ both: false }), /data-layer="split"/)
+  // What is missing leads to its step.
+  assert.match(page({ draft: draft(tee, { name: '' }) }), /data-do="step" data-id="shop">Give it a name/)
+  assert.match(page({ draft: draft(tee, { name: '' }), step: 'shop' }), /id="clothes-missing">Give it a name/)
   const piece = { id: 'a_1', name: '<b>', price: 1500, base: { m: '0x0A', f: null }, section: 'tees', stores: null, areas: [], tile: null }
   const list = page({ list: { ready: true, problem: null, pieces: [piece], catalog: null } }, false)
   assert.match(list, /&lt;b&gt;/)
@@ -147,18 +153,15 @@ test('a blank starts in its color and needs no picture', () => {
   assert.equal(secondItems(draft(allOver).areas[1], allOver.m.areas[1], allOver.f.areas[1]), null)
   const striped = newAreas(allOver)
   striped[0].pattern.kind = 'stripes'
-  const html = page({ catalog: shirts, draft: { ...mine, areas: striped }, spot: 2, wearer: 'f' })
+  const html = page({ catalog: shirts, draft: { ...mine, areas: striped }, wearer: 'f' })
   assert.match(html, /id="clothes-worn"/)
-  assert.match(html, /id="clothes-spot-2"[^>]* checked>/)
   assert.match(html, /id="clothes-wearer-f"[^>]* checked>/)
   assert.equal(html.match(/data-clothes="band-color"/g).length, 2)
   assert.ok(!html.includes('The game’s print'), 'there is no print of the game to keep')
   // This one has no sleeves and no collar, so there is nothing to color there.
   assert.ok(!/data-clothes="own-/.test(html))
-  assert.ok(!html.includes('mirrored'))
   const pair = { ...blank, shape: { m: { ...shape, pair: true, parts: [...shape.parts, { name: 'left', flat: [1, 0, 0, 0, 1, 0], box: [0, 0, 1, 1] }] } } }
-  const other = page({ catalog: { ...catalog, garments: [pair] }, draft: { ...mine, areas: striped }, spot: 1, wearer: 'm' })
-  assert.match(other, /shows it mirrored/)
+  const other = page({ catalog: { ...catalog, garments: [pair] }, draft: { ...mine, areas: striped }, wearer: 'm' })
   assert.deepEqual([...other.matchAll(/data-clothes="own-(\w+)"/g)].map(found => found[1]), ['cuffs', 'sleeves'])
 })
 
@@ -368,4 +371,128 @@ test('the lining gets the color of most of the cloth, and the file name says who
   assert.equal(mainColor(new Uint8ClampedArray([...px(3, 200, 16, 32, 255), ...px(2, 0, 0, 255, 255), ...px(9, 0, 255, 0, 0)])), '#c81020')
   assert.equal(mainColor(new Uint8ClampedArray(px(4, 9, 9, 9, 0))), null)
   assert.deepEqual(['Blank hoodie - Women.png', 'blank hoodie - men (2).png', 'ornament.png'].map(wearerOf), ['f', 'm', null])
+})
+
+const { align, corners, edgesOf, fitInto, holdAt, mirror, moveBy, scaleTo, spread, turnTo } = await import('../src/arrange.ts')
+const { tidy } = await import('../src/layers.ts')
+const { edgesAt, fieldsOf, isCloth, lengths, pullOf, spotsOn, zoneOf } = await import('../src/layout.ts')
+const { shapeOf, shapes } = await import('../src/shapes.ts')
+const { numbersOf, renderLayers, renderShapes, renderStudio } = await import('../src/studio-view.ts')
+const layer = (more = {}) => ({ kind: 'shape', shape: 'star', color: '#ffffff', x: 0.5, y: 0.5, w: 0.2, ratio: 1, turn: 0, ...more })
+const near = (a, b, about) => assert.ok(a.every((value, i) => Math.abs(value - b[i]) < 1e-6), `${about ?? ''} ${a} is not ${b}`)
+
+test('each shape has a name of its own and fits in its box', () => {
+  assert.equal(new Set(shapes.map(shape => shape.id)).size, shapes.length)
+  assert.equal(shapeOf('toString'), undefined)
+  for (const { id, path, w, h } of shapes) {
+    assert.match(path, /^M[-\d. MLHVCSQAZhvlcaz]+$/, id)
+    assert.ok(w > 0 && w < 100.1 && h > 0 && h <= 102, id)
+  }
+  assert.match(renderShapes('star'), /data-id="star"/)
+  assert.doesNotMatch(renderShapes('star'), /data-id="anchor"/)
+  assert.match(renderShapes('no such'), /No shape has this name/)
+})
+
+test('layers are moved, sized and turned together', () => {
+  const pair = [layer({ x: 0.3 }), layer({ x: 0.7, turn: 90 })]
+  const from = pair.map(item => ({ ...item }))
+  near(edgesOf(pair), [0.2, 0.4, 0.8, 0.6])
+  scaleTo(pair, from, [0.5, 0.5], 1.5)
+  near([pair[0].x, pair[0].w, pair[1].x], [0.2, 0.3, 0.8])
+  turnTo(pair, from, [0.5, 0.5], 90)
+  near([pair[0].x, pair[0].y, pair[0].turn, pair[1].y, pair[1].turn], [0.5, 0.3, 90, 0.7, -180])
+  // Together they stop where the first one is at the edge.
+  moveBy(pair, 0, 0.9)
+  near(pair.map(item => item.y), [0.6, 1])
+  const tall = layer({ stretch: 2, turn: 90 })
+  near(edgesOf([tall]), [0.3, 0.4, 0.7, 0.6], 'pulled and turned')
+  near(corners(tall)[0], [0.7, 0.4])
+})
+
+test('layers line up with the cloth, with each other and at the same distance', () => {
+  const three = [layer({ x: 0.2 }), layer({ x: 0.3, w: 0.1 }), layer({ x: 0.8 })]
+  spread(three.map(item => [item]), false)
+  near(three.map(item => item.x), [0.2, 0.5, 0.8])
+  align(three.map(item => [item]), 'top', edgesOf(three))
+  near(three.map(item => item.y), [0.5, 0.45, 0.5])
+  align([three], 'center', [0, 0, 1, 1], [0.45, 0.5])
+  near(three.map(item => item.x), [0.15, 0.45, 0.75])
+  const one = layer({ ratio: 0.5, turn: 30 })
+  fitInto([one], { x: 0.4, y: 0.3, w: 0.6, h: 0.2 })
+  near([one.x, one.y, one.w, one.turn], [0.4, 0.3, 0.4, 0])
+  fitInto([one], { x: 0.5, y: 0.5, w: 0.6, h: 0.2, turn: 90 })
+  near(edgesOf([one]), [0.4, 0.3, 0.6, 0.7], 'down the sleeve')
+  const words = [{ ...layer({ x: 0.2, turn: 10 }), kind: 'text', text: 'A' }, layer({ x: 0.3 })]
+  mirror(words, 0.5)
+  near([words[0].x, words[0].turn, words[1].x], [0.8, -10, 0.7])
+  assert.deepEqual([words[0].flipX, words[1].flipX], [undefined, true], 'letters stay readable')
+  assert.deepEqual(holdAt(0.1, 0.3, [0.21, 0.31], 0.02).line, 0.21)
+  assert.equal(holdAt(0.1, 0.3, [0.25], 0.02), null)
+})
+
+test('the garment tells where the middle, the edges and the usual places are', () => {
+  // A front, one meter wide and high on the picture. The person's middle is left of the picture's.
+  const shirt = readShirt({ ...shape, points: b64(new Int16Array([[-4000, -5000, 0, 0, 16384], [6000, -5000, 0, 16384, 16384], [6000, 5000, 0, 16384, 0], [-4000, 5000, 0, 0, 0]].flat())), faces: b64(new Uint16Array([0, 1, 2, 0, 2, 3])), part: b64(new Uint8Array(2)) })
+  const [field] = fieldsOf(shirt, [2, 0, -0.5, 0, 2, -0.5], 0)
+  assert.ok(Math.abs(field.cm - 50) < 0.5, `${field.cm} cm`)
+  assert.deepEqual([field.toes === 0, Math.round(field.up), field.front > 0.9, field.share], [true, 0, true, 1])
+  assert.ok(isCloth(field, 0.5, 0.5) && isCloth(field, -0.4, 0.5) && !isCloth(field, -0.6, 0.5))
+  assert.ok(Math.abs(field.top + 0.5) < 0.03 && Math.abs(field.bottom - 1.5) < 0.03)
+  assert.equal(zoneOf('T-shirts', 'Back', field), 'back')
+  assert.equal(zoneOf('T-shirts', 'Left sleeve', field), 'sleeve')
+  assert.equal(zoneOf('Pants & shorts', undefined, field), 'leg')
+  assert.ok(edgesAt(field, 0.5)[0] < 0.01)
+  // Here the print is as wide as it is high. Where it is pulled, a layer is made higher or lower for it.
+  assert.ok(Math.abs(pullOf(field) - 1) < 0.01)
+  const pulled = { ...field, cm: 80, high: 40 }
+  near([pullOf(pulled), pullOf(pulled, 90), pullOf(undefined)], [2, 0.5, 1])
+  near(lengths(pulled, 90), [40, 80])
+  assert.deepEqual(numbersOf(layer({ stretch: 2 }), { cm: 80, high: 40, x: 0.5, y: 0 }), { w: 16, h: 16, x: 0, y: 20, turn: 0 })
+  const spots = spotsOn({ ...field, top: 0, bottom: 1, width: 1, middle: 0.5 }, 'front')
+  const [left, right] = ['chest-left', 'chest-right'].map(id => spots.find(spot => spot.id === id))
+  assert.ok(left.x > 0.5 && right.x < 0.5 && left.y === right.y, 'left and right are those of the wearer')
+  assert.equal(spotsOn(field, 'front').some(spot => spot.y < 0), false, 'only what the print reaches')
+  assert.equal(fieldsOf(shirt, [2, 0, -9, 0, 2, -9]).length, 0)
+})
+
+test('only layers that can be drawn are taken from a file', () => {
+  const good = [layer(), picture(), { ...layer(), kind: 'text', text: 'A', font: 'Impact' }]
+  assert.deepEqual(tidy(good), good)
+  assert.deepEqual(tidy([layer({ kind: 'script' }), layer({ x: '0' }), layer({ ratio: 0 }), layer({ w: NaN }), layer({ color: 7 }), layer({ stretch: 'a' }), null, 4]), [])
+  assert.deepEqual(tidy('x'), [])
+})
+
+test('the design step shows the layers from the top down, and names stay text', () => {
+  const items = [layer({ hidden: true }), layer({ kind: 'text', text: '<b>', font: '"><img>', group: 2 })]
+  const list = renderLayers(items, [items[1]])
+  assert.ok(list.indexOf('&lt;b&gt;') < list.indexOf('Star'))
+  assert.match(list, /data-row="1" class="on"/)
+  assert.match(list, /Show Star/)
+  const html = renderStudio(studio({ picked: [items[1]], spots: [{ name: 'Front', spots: [{ id: 'chest', name: 'Chest' }] }], scale: { cm: 50, x: 0.4, y: 0.1 } }), print({ items, blank: true, places: [{ index: 1, name: 'Front', count: 2 }, { index: 2, name: 'Back', count: 0 }], index: 1 }), '', '#123456')
+  assert.doesNotMatch(html, /<img|<b>[<]/)
+  assert.match(html, /id="clothes-spot-1"[^>]* checked>Front \(2\)/)
+  assert.match(html, /data-do="l-spot" data-index="0" data-id="chest"/)
+  assert.match(html, /<option value="2">Back/)
+  assert.ok(!html.includes('The game’s print'), 'there is no print of the game on a blank')
+  assert.deepEqual(numbersOf(layer({ stretch: 2 }), { cm: 50, x: 0.4, y: 0.1 }), { w: 10, h: 20, x: 5, y: 20, turn: 0 })
+  assert.match(renderStudio(studio(), print({ blank: true, pair: true }), '', '#123456'), /shows it mirrored/)
+})
+
+test('the library groups pieces by their file and shows which are in the game', () => {
+  const piece = (id, name) => ({ id, name, price: 15, base: { m: '0x0A', f: null }, section: 'tees', stores: null, areas: [], tile: null })
+  const library = { ready: true, problem: null, catalog: null, pieces: [piece('a_1', 'A'), piece('b_1', 'B'), piece('c_1', '<C>')], from: { b_1: 'Summer', c_1: 'Summer' } }
+  assert.deepEqual(batches(library).map(batch => [batch.name, batch.pieces.length]), [['', 1], ['Summer', 2]])
+  const show = (list = {}, more = {}) => page({ view: 'library', library, list: { ready: true, problem: null, pieces: [piece('b_1', 'B')], catalog: null, ...list }, ...more }, false)
+  const html = show()
+  assert.match(html, /<h1>Library/)
+  assert.match(html, /data-do="put-away"[^>]* data-id="b_1"/)
+  assert.match(html, /data-do="put-in" class="go" data-id="c_1"/)
+  assert.match(html, /Put the other one in the game/)
+  assert.doesNotMatch(html, /data-do="edit" data-id="b_1"|<C>/, 'what is in the game is changed there')
+  assert.doesNotMatch(show({ shelf: true }), /put-in|put-away|In the game/, 'without a target there is no game')
+  assert.match(show({}, { library: { ...library, pieces: [] } }), /Your library is empty/)
+  const mine = page({ list: { ready: true, problem: null, pieces: [piece('b_1', 'B')], catalog: null } }, false)
+  assert.match(mine, /data-do="put-away"[^>]* data-id="b_1"/)
+  assert.match(page({ draft: draft(tee) }), /data-do="save-library"/)
+  assert.doesNotMatch(page({ draft: draft(tee), list: { ready: true, problem: null, pieces: [], catalog: null, shelf: true } }), /save-library/)
 })

@@ -14,11 +14,15 @@ is there the next time you play.
 - **A blank for every type of clothing.** T-shirts, hoodies, jerseys, jackets, trousers, caps, shoes, dresses and more begin with a plain
   garment that is all yours, from collar to hem.
 - **Several hundred garments of the game** to start from as well, in the game's colors.
-- **Pictures and text** you move, size and turn right on the garment. It can remove the background of a picture.
+- **A design editor with layers**, as in an emblem editor: over a hundred shapes, letters and numbers, textures, your own pictures, fades,
+  outlines and cut-outs, with groups, undo and zoom.
+- **Alignment that knows the garment.** Chest, sleeve, thigh, name and number have their places, layers hold at the middle and the edges of
+  the cloth, and sizes are in centimeters.
+- **A library** for all the outfits you have, also those from others. No game shows them until you put them in.
 - **Paint it anywhere.** Save a blank laid flat as a PNG, paint it in any program, and load it again. It wraps around the garment as you
   painted it.
 - **All-over patterns** on the blanks: stripes, hoops, diagonals, checks, one color, or your own repeating picture, with separate
-  pictures and text on the front, back, sleeves or legs.
+  designs on the front, back, sleeves or legs.
 - **3D preview** that turns and changes while you work, for men and women.
 - **Your price, category and stores.**
 - **Export to one file.** An `.asi` puts your clothes in the game without this program. A `.clothing` file is for changing them in
@@ -32,9 +36,9 @@ is there the next time you play.
 | --- | --- |
 | ![Stripes with a crest](docs/screenshots/pattern.png) | ![A citrus pattern](docs/screenshots/own-pattern.png) |
 
-| Pictures and text on each side | One file for all your clothes |
+| A design from layers | The library |
 | --- | --- |
-| ![A number on the back](docs/screenshots/text.png) | ![The export window](docs/screenshots/export.png) |
+| ![A crest made from layers](docs/screenshots/design.png) | ![Outfits in the library](docs/screenshots/library.png) |
 
 In these pictures the names of the stores are replaced by numbers. The clothes and logos are made up.
 
@@ -49,12 +53,12 @@ The game and its runners are not part of this project, and there is no help here
 
 ## Quick start
 
-1. Download `Vice-Clothes-1.1.0-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
+1. Download `Vice-Clothes-1.2.0-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
 2. Close the game and start `Vice Clothes.exe`. The program is not signed, so Windows may warn you about it. The checksum of
    the download is on the release page.
 3. Wait about a minute, once, while it gets [ViceRPF](https://github.com/0x000NULL/vicerpf) and reads the clothes from your game.
 4. Check the folder on the left, below **Target**. It has to be that of your runner; **Which folder is it?** explains it. If **Tools** opens by itself, install what it asks for.
-5. Choose **New piece**, pick a blank or another garment, add a color, pattern or picture, give it a name and choose **Make it**.
+5. Choose **New piece**, pick a blank or another garment, add a color, a pattern and your design, give it a name and choose **Put in the game**.
 6. Start the game and go to one of the stores you chose.
 
 Everything else is in the [usage guide](docs/GUIDE.md).

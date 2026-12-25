@@ -1,4 +1,5 @@
 // Garments, pieces and drafts: what is what, what fits what, and what is still missing.
+import type { Item } from './layers.ts'
 import { newPattern, type Pattern, type ShirtData } from './shirt.ts'
 
 /** Every garment is two in the game, one for men and one for women. */
@@ -43,25 +44,8 @@ export interface Piece {
   tintedTile?: boolean
   thumb?: string | null
 }
-export interface ClothesList { ready: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; catalog: Catalog | null }
+export interface ClothesList { ready: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; from?: Record<string, string>; catalog: Catalog | null }
 
-/** A picture or a text on a print. Position and width are parts of the square, the height follows. */
-export interface Item {
-  kind: 'picture' | 'text'
-  x: number
-  y: number
-  w: number
-  /** Height by width. */
-  ratio: number
-  turn: number
-  /** PNG data. `whole` is the picture before its background was taken out. */
-  src?: string
-  whole?: string
-  text?: string
-  font?: string
-  color?: string
-  outline?: string
-}
 export interface DraftArea {
   mode: Mode
   size: number
@@ -74,6 +58,8 @@ export interface DraftArea {
 }
 export interface Draft {
   id: string
+  /** It is a piece of the library. */
+  library?: boolean
   name: string
   price: number
   base: Pair<string>
@@ -84,7 +70,7 @@ export interface Draft {
   tintedTile?: boolean
 }
 
-export const fonts = ['Arial Black', 'Impact', 'Bahnschrift', 'Segoe UI Black', 'Georgia', 'Times New Roman', 'Courier New', 'Comic Sans MS', 'Segoe Script', 'Ink Free']
+export const fonts = ['Arial Black', 'Impact', 'Bahnschrift', 'Segoe UI Black', 'Georgia', 'Times New Roman', 'Courier New', 'Comic Sans MS', 'Segoe Script', 'Ink Free', 'Franklin Gothic Medium', 'Trebuchet MS', 'Palatino Linotype', 'Consolas', 'Segoe Print', 'MV Boli', 'Gabriola']
 export const people = { m: 'Men', f: 'Women' }
 export const wearers = { m: 'men', f: 'women' }
 
@@ -135,6 +121,9 @@ export function secondItems(area: DraftArea, a: GuideArea, b: GuideArea): Item[]
   return area.items.map(item => moveItem(item, a.box, b.box))
 }
 
+/** Whether anything of it is seen. */
+export const shows = (items: Item[]) => items.some(item => !item.hidden && !item.cut)
+
 export const design = (area: DraftArea) => JSON.stringify([area.mode, area.mode === 'picture' ? area.items : [], area.mode === 'picture' ? area.other : null, ...(area.pattern ? [area.pattern] : [])])
 export const unchanged = (area: DraftArea) => !!area.kept && area.kept.design === design(area)
 
@@ -176,29 +165,32 @@ export function storeText(catalog: Catalog, piece: { section: string; stores: st
   return names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')
 }
 
-/** What is still missing, in the order of the page. */
-export function missing(catalog: Catalog, draft: Draft): string {
+export type Step = 'garment' | 'design' | 'shop'
+/** What is still missing, and the step of the page where it is. */
+export function lacking(catalog: Catalog, draft: Draft): [Step, string] | null {
   const found = findColor(catalog, draft.base)
-  if (!found) return 'Choose a garment.'
+  if (!found) return ['garment', 'Choose a garment.']
   const pattern = draft.areas[0]?.pattern
-  if (pattern?.kind === 'picture' && !pattern.src) return 'Choose the picture for your pattern.'
-  if (pattern?.kind === 'sheet' && !pattern.sheets?.m && !pattern.sheets?.f) return 'Load your painted template.'
-  const empty = found.garment.shape ? -1 : draft.areas.findIndex(area => area.mode === 'picture' && !unchanged(area) && !area.items.length && !area.other?.length)
-  if (empty >= 0) return draft.areas.length > 1 ? `Add a picture or text to print ${empty + 1}, or choose something else for it.` : 'Add a picture or text.'
-  const half = draft.areas.findIndex(area => area.mode === 'picture' && !unchanged(area) && area.other && (!area.other.length || !area.items.length))
-  if (half >= 0) return 'One of the two has no picture yet. Use “Copy” to start with the same one.'
-  if (draft.areas.every(area => area.mode === 'keep')) return 'Change at least one print. Else it is the same as the game’s.'
-  if (!draft.name.trim()) return 'Give it a name.'
-  if (draft.name.includes('~')) return 'The game does not show the sign ~ in names.'
-  if (!Number.isInteger(draft.price) || draft.price < 1 || draft.price > 1000000) return 'The price can be from $1 to $1,000,000.'
-  if (!sectionsFor(catalog, draft.base).some(section => section.id === draft.section)) return 'Choose a category.'
-  if (draft.stores && !draft.stores.length) return 'Choose a store.'
+  if (pattern?.kind === 'picture' && !pattern.src) return ['garment', 'Choose the picture for your pattern.']
+  if (pattern?.kind === 'sheet' && !pattern.sheets?.m && !pattern.sheets?.f) return ['garment', 'Load your painted template.']
+  const empty = found.garment.shape ? -1 : draft.areas.findIndex(area => area.mode === 'picture' && !unchanged(area) && !shows(area.items) && !shows(area.other ?? []))
+  if (empty >= 0) return ['design', draft.areas.length > 1 ? `Add something to print ${empty + 1}, or choose something else for it.` : 'Add a shape, letters or a picture.']
+  const half = draft.areas.findIndex(area => area.mode === 'picture' && !unchanged(area) && area.other && (!shows(area.other) || !shows(area.items)))
+  if (half >= 0) return ['design', 'One of the two prints is still empty. Use “Copy” to start with the same one.']
+  if (draft.areas.every(area => area.mode === 'keep')) return ['design', 'Change at least one print. Else it is the same as the game’s.']
+  if (!draft.name.trim()) return ['shop', 'Give it a name.']
+  if (draft.name.includes('~')) return ['shop', 'The game does not show the sign ~ in names.']
+  if (!Number.isInteger(draft.price) || draft.price < 1 || draft.price > 1000000) return ['shop', 'The price can be from $1 to $1,000,000.']
+  if (!sectionsFor(catalog, draft.base).some(section => section.id === draft.section)) return ['shop', 'Choose a category.']
+  if (draft.stores && !draft.stores.length) return ['shop', 'Choose a store.']
   const lists = draft.stores && catalog.stores.filter(store => draft.stores!.includes(storeId(store)))
   for (const who of ['m', 'f'] as const) {
-    if (draft.base[who] && lists && !lists.some(store => store.keys[who])) return `None of these stores sells clothes for ${wearers[who]}.`
+    if (draft.base[who] && lists && !lists.some(store => store.keys[who])) return ['shop', `None of these stores sells clothes for ${wearers[who]}.`]
   }
-  return ''
+  return null
 }
+
+export const missing = (catalog: Catalog, draft: Draft) => lacking(catalog, draft)?.[1] ?? ''
 
 export interface GarmentFilter { type: string; query: string }
 export function pickGarments(catalog: Catalog, { type, query }: GarmentFilter): Garment[] {

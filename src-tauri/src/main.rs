@@ -79,8 +79,8 @@ fn main() {
         .invoke_handler(generate_handler![
             places::places, places::set_place,
             tools::tools, tools::tool_update, tools::tool_back, tools::prepare,
-            clothes::clothes_list, clothes::clothes_pictures, clothes::clothes_model, clothes::clothes_design, clothes::clothes_save, clothes::clothes_remove,
-            clothes::clothes_export, clothes::clothes_look, clothes::clothes_import, clothes::clothes_template,
+            clothes::clothes_list, clothes::clothes_pictures, clothes::clothes_model, clothes::clothes_design, clothes::clothes_save, clothes::clothes_remove, clothes::clothes_move,
+            clothes::clothes_export, clothes::clothes_look, clothes::clothes_import, clothes::clothes_template, clothes::clothes_dropped,
         ])
         .setup(|app| {
             tools::connect(app.handle());

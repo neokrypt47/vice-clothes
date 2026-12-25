@@ -12,8 +12,8 @@ const PLUGIN: &[u8] = include_bytes!("../../plugin/CustomClothes.asi.bin");
 
 pub fn place(folder: &Folder) -> Result<clothes::Place> {
     let data = crate::data()?;
-    let shelf = folder.root.as_os_str().is_empty();
-    let root = if shelf { data.join("my clothes") } else { folder.root.clone() };
+    let shelf = folder.library || folder.root.as_os_str().is_empty();
+    let root = if folder.library { data.join("library") } else if shelf { data.join("my clothes") } else { folder.root.clone() };
     if shelf {
         fs::create_dir_all(&root)?;
     }
@@ -24,7 +24,7 @@ pub fn place(folder: &Folder) -> Result<clothes::Place> {
         fs::create_dir_all(&tools)?;
         fs::write(&plugin, PLUGIN)?;
     }
-    Ok(clothes::Place { root, stores: crate::game::textures(&folder.game).unwrap_or_default(), game: folder.game.clone(), exe: game_exe(&folder.game).unwrap_or_default(), tools, shelf, prepare: !shelf, vise: "Get it under Tools." })
+    Ok(clothes::Place { root, stores: crate::game::textures(&folder.game).unwrap_or_default(), game: folder.game.clone(), exe: game_exe(&folder.game).unwrap_or_default(), tools, shelf, library: folder.library, prepare: !shelf, vise: "Get it under Tools." })
 }
 
 /// What is not there of all that the pieces are made from.
@@ -43,8 +43,8 @@ pub fn tables() -> Vec<(String, String)> {
     vec![]
 }
 
-pub fn step(percent: u64) {
-    crate::tools::show(None, Some(percent));
+pub fn step(now: &clothes::Step) {
+    crate::tools::show(&now.text, Some(now.percent), Some(now.until));
 }
 
 pub fn pictures(place: &clothes::Place, names: &[String]) -> Result<Vec<Option<Vec<u8>>>> {

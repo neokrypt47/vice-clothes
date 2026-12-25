@@ -20,7 +20,10 @@ Target:        the folder of your runner, the program your game runs with. The
                  LarpMoreBetter  the folder with lmb.toml and bin in it
                  VODKA           the folder with vodka.exe in it
                It is not the folder of the game, the one with many .rpf files.
-               "Only in this program" keeps them here, for exporting.
+               "None" changes no game: the pieces are only in this program,
+               for exporting.
+Library        keeps outfits, also those you got as files, without any game
+               showing them. "Put in the game" and "Take out" move them.
 Tools          installs and updates what the pieces need, from GitHub:
                  VISE     in the target folder         github.com/letilav0/VISE
                  ViceRPF  in this program              github.com/0x000NULL/vicerpf
@@ -50,5 +53,5 @@ On another PC: copy this folder there and start the program. It needs
 Windows 10 or 11 with WebView2, which Windows has already as a rule.
 What belongs to one PC is not in this folder but in
 %LOCALAPPDATA%\Vice Clothes: settings, ViceRPF, what was read from the
-game, pieces of "Only in this program" (my clothes) and the files that an
-update replaced (before). To move pieces to another PC, export them.
+game, the library, pieces without a target (my clothes) and the files that
+an update replaced (before). To move pieces to another PC, export them.

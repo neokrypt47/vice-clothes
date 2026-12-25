@@ -1,5 +1,24 @@
 # Changes
 
+## 1.2.0
+
+- **Library:** a page for all outfits you have, without any game showing them. Add files from others, and put pieces in the game or take
+  them out with one button.
+- **A new design editor with layers:** over a hundred shapes, letters and numbers, textures, fades and glows, outlines, cut-outs, bent
+  text, groups, undo and redo, zoom
+- **Alignment made for each garment:** places such as chest, sleeve or thigh, the middle and the edges of the cloth to hold at, sizes in
+  centimeters, copies on the other side or on another part
+- Shapes, text and pictures keep their form on garments that pull their print in one direction
+- Pictures and clothes files can be dropped on the window
+- The target for exporting only is called **None** now
+
+## 1.1.1
+
+- The garments turn smoothly: the graphics card draws them now. Without one, they are drawn as before.
+- While something runs, a line below the bar says what is done now, and the bar keeps moving in long steps
+- Making, changing, removing, exporting and importing are faster, because the three lists of the game are built at the same time
+- An older `CustomClothes.asi` in the target is replaced with the next change you make
+
 ## 1.1.0
 
 The first release under this name.

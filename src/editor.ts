@@ -2,13 +2,18 @@
 import { invoke } from '@tauri-apps/api/core'
 import * as files from '@tauri-apps/plugin-dialog'
 import {
-  design, findColor, fonts, hasBoth, lead, missing, moveItem, newAreas, second, secondItems, sectionsFor, shownOn, storesWith, storeId, storeText, unchanged, usable,
-  type Catalog, type ClothesList, type Draft, type DraftArea, type Garment, type GarmentColor, type Item, type Mode, type Piece, type PieceArea, type Who,
+  design, findColor, hasBoth, lead, missing, moveItem, newAreas, second, secondItems, sectionsFor, shows, shownOn, storesWith, storeId, storeText, unchanged, usable,
+  type Catalog, type ClothesList, type Draft, type DraftArea, type Garment, type GarmentColor, type Mode, type Piece, type PieceArea, type Step, type Who,
 } from './clothes.ts'
+import { drawOnCard, dropPrints } from './card.ts'
 import { ask, byId, fail, hush, safe, put, say, work as open } from './kit.ts'
+import { drawItems as drawLayers, tidy, type Item } from './layers.ts'
+import { fieldsOf } from './layout.ts'
 import { drawSheet, drawWorn, facing, insideColor, printSide, QUICK, readShirt, shapeOn, toSheet, WHOLE, type Pattern, type PatternKind, type Shirt, type ShirtData, type WornPrint } from './shirt.ts'
+import * as studio from './studio.ts'
+import type { Print } from './studio-view.ts'
 import { drawPainted, drawTemplate, mainColor, paintOf, refit, wearerOf, type TemplatePlace } from './template.ts'
-import { renderExport, renderGarments, renderPage, renderTools, type Page } from './view.ts'
+import { batches, renderExport, renderGarments, renderMissing, renderPage } from './view.ts'
 
 /** What the window has for the page. */
 export interface Window {
@@ -16,6 +21,8 @@ export interface Window {
   busy(): boolean
   /** Runs this alone, and shows the text meanwhile. */
   run(what: () => Promise<unknown>, text: string): Promise<void>
+  /** What it does now, below that text. */
+  step(text: string): void
   redraw(): void
 }
 
@@ -26,6 +33,9 @@ const SIDE = 1024
 const EDGE = 4
 let desk: Window
 let list: ClothesList | undefined
+let library: ClothesList | undefined
+let view: 'clothes' | 'library' = 'clothes'
+let step: Step = 'design'
 let catalog: Catalog | undefined
 let problem = ''
 let request = 0
@@ -36,24 +46,49 @@ let editing = false
 let choosing = false
 let filter = { type: 'T-shirts', query: '' }
 let shown = BATCH
-let selected: Page['selected']
 /** Where the file dialog's picture goes. */
-let target: { area: number; side: number; painted?: boolean } = { area: 0, side: 0 }
+let target: 'print' | 'tile' | 'painted' = 'print'
+/** The print that is open, and which one of the two if both have their own. */
 let spot = 1
+let side = 0
 let wearer: Who = 'm'
 /** How far the garment in the preview is turned. */
 let turn = 0
 
+/** The pieces that are on the page, and the folder they are in. */
+const shownList = () => view === 'library' ? library : list
+const folderOf = (inLibrary = view === 'library') => ({ ...open.folder, library: inLibrary })
+
 export function connect(window: Window): void {
   desk = window
   for (const name of ['focus', 'visibilitychange']) addEventListener(name, spin, true)
+  studio.connect({
+    busy: () => desk.busy(),
+    areas: () => draft?.areas,
+    open: () => ({ index: spot, side }),
+    show(index, which) {
+      if (index !== spot) { spot = index; studio.leave(); void turnTo(index) }
+      side = draft?.areas[index]?.other ? which : 0
+    },
+    print: printNow, cloth: clothBelow, theirs: index => secondOf(index) ?? draft?.areas[index].items ?? [], below,
+    ink: inkFor,
+    box: () => {
+      const guide = guideNow()
+      return !guide || guide.wide ? [0.05, 0.4, 0.35, 0.7] : guide.box
+    },
+    look() { flat = true; showWorn(true) },
+    changed(soon) {
+      dragging = soon
+      flat = true
+      showWorn()
+      footer()
+    },
+    redraw: () => desk.redraw(),
+    choosePicture() { target = 'print'; byId<HTMLInputElement>('clothes-file')?.click() },
+    decode,
+  })
   document.addEventListener('paste', event => {
-    const file = [...event.clipboardData?.files ?? []].find(item => item.type.startsWith('image/'))
-    if (!file || !editing || choosing || !draft || desk.busy() || document.querySelector('dialog[open]')) return
-    const index = draft.areas[0]?.pattern ? spot : selected?.area ?? draft.areas.findIndex(area => area.mode === 'picture')
-    if (index < 0) return
-    event.preventDefault()
-    void addPicture(file, index, selected?.side ?? 0).catch(error => fail(error))
+    if (studio.paste(event, file => void addPicture(file).catch(fail))) event.preventDefault()
   })
 }
 
@@ -63,7 +98,7 @@ export async function leave(): Promise<boolean> {
   if (draft?.id && !await discard()) return false
   editing &&= !!draft
   request++
-  list = undefined
+  list = library = undefined
   received = ''
   worn.clear()
   turns.clear()
@@ -74,17 +109,18 @@ export async function leave(): Promise<boolean> {
 export const unsaved = () => draft?.name || (draft ? 'The new piece' : '')
 
 /** For the side of the window. */
-export const now = () => ({ pieces: list?.pieces.length ?? 0, ready: !!catalog && !!list && !list.problem, draft: !!draft, editing: editing && !!draft && !!catalog })
+export const now = () => ({ view, pieces: list?.pieces.length ?? 0, library: library?.pieces.length ?? 0, ready: !!catalog && !!list && !list.problem, draft: !!draft, editing: editing && !!draft && !!catalog })
 
 export function page(status: string): string {
   paused = desk.busy()
-  return renderPage({ list, catalog, problem, status, locked: paused, draft, choosing, filter, shown, selected, spot, wearer }, editing)
+  const print = step === 'design' && editing ? printNow() : null
+  return renderPage({ list, library, view, catalog, problem, status, locked: paused, draft, choosing, filter, shown, step, wearer, print, studio: print ? studio.state() : undefined }, editing)
 }
 
 /** The game’s clothes were read again, so everything from before is old. */
 export function forget(): void {
   catalog = undefined
-  list = undefined
+  list = library = undefined
   guides.clear()
   models.clear()
   worn.clear()
@@ -92,17 +128,17 @@ export function forget(): void {
 
 export async function refresh(): Promise<void> {
   const current = ++request
-  let next = list
+  let [next, kept] = [list, library]
   let failure = ''
-  try {
-    next = await invoke<ClothesList>('clothes_list', { config: open.folder, catalog: !catalog })
-  } catch (error) {
-    failure = String(error)
-  }
+  await Promise.all([
+    invoke<ClothesList>('clothes_list', { config: folderOf(false), catalog: !catalog }).then(found => { next = found }),
+    invoke<ClothesList>('clothes_list', { config: folderOf(true), catalog: false }).then(found => { kept = found }),
+  ]).catch(error => { failure = String(error) })
   if (current !== request) return
   catalog = next?.catalog ?? catalog
   list = next && { ...next, catalog: null }
-  const text = JSON.stringify([list, failure])
+  library = kept && { ...kept, catalog: null }
+  const text = JSON.stringify([list, library, failure])
   const same = text === received && !paused
   received = text
   problem = failure
@@ -161,39 +197,7 @@ async function examplePicture(name: string): Promise<ImageBitmap | null> {
   return createImageBitmap(canvas)
 }
 
-function measure(item: Item): number {
-  const ctx = document.createElement('canvas').getContext('2d')!
-  ctx.font = `200px "${item.font}"`
-  return Math.max(1, ctx.measureText(item.text || ' ').width + 24)
-}
-
-async function drawItems(ctx: CanvasRenderingContext2D, items: Item[], side: number): Promise<void> {
-  const pictures = await Promise.all(items.map(item => item.src ? decode(item.src) : null))
-  items.forEach((item, i) => {
-    const width = item.w * side
-    const height = width * item.ratio
-    ctx.save()
-    ctx.translate(item.x * side, item.y * side)
-    ctx.rotate(item.turn * Math.PI / 180)
-    const picture = pictures[i]
-    if (picture) ctx.drawImage(picture, -width / 2, -height / 2, width, height)
-    else if (item.kind === 'text') {
-      const size = height / 1.2
-      ctx.font = `${size}px "${item.font}"`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.lineJoin = 'round'
-      if (item.outline) {
-        ctx.strokeStyle = item.outline
-        ctx.lineWidth = size * 0.12
-        ctx.strokeText(item.text ?? '', 0, 0)
-      }
-      ctx.fillStyle = item.color ?? '#ffffff'
-      ctx.fillText(item.text ?? '', 0, 0)
-    }
-    ctx.restore()
-  })
-}
+const drawItems = (ctx: CanvasRenderingContext2D, items: Item[], side: number) => drawLayers(ctx, items, side, decode)
 
 function newCanvas(side: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const canvas = document.createElement('canvas')
@@ -338,11 +342,15 @@ function wornPicture(shirt: Shirt, sheet: HTMLCanvasElement, pattern: Pattern, s
 
 /** The garment of the draft with its prints, until one of them changes. */
 let dressed: Worn | null | undefined
+/** What the preview showed last. */
+let before: Worn | null = null
 let edits = 0
 let showing = false
 let again = false
-/** The flat pictures that are drawn next, together with the preview. */
-const flats = new Set<HTMLCanvasElement>()
+/** The print is drawn next, together with the preview. */
+let flat = false
+/** A layer moves. The preview is drawn small until it rests. */
+let dragging = false
 /** A color or a slider moves: all is drawn small until it rests. */
 let quick = false
 let rest = 0
@@ -353,7 +361,7 @@ function moving(input: Element, done: boolean): void {
   quick = !done
   if (quick) rest = window.setTimeout(() => {
     quick = false
-    document.querySelectorAll<HTMLCanvasElement>('canvas[data-area]').forEach(canvas => flats.add(canvas))
+    flat = true
     showWorn()
   }, 350)
 }
@@ -372,11 +380,9 @@ function showWorn(only = false): void {
     // The window with the colors has to share the time with this page.
     const breathe = async () => { if (quick) { pause += 8; await new Promise(done => setTimeout(done, 8)) } }
     try {
-      const next = [...flats]
-      flats.clear()
-      for (const canvas of next) {
-        if (!canvas.isConnected) continue
-        await paint(canvas)
+      if (flat) {
+        flat = false
+        await studio.paint()
         await breathe()
       }
       const canvas = byId<HTMLCanvasElement>('clothes-worn')
@@ -385,6 +391,10 @@ function showWorn(only = false): void {
       const garment = dressed ?? await dressDraft(draft)
       if (now === edits) dressed = garment
       if (garment) drawInto(canvas, garment, turn)
+      if (garment !== before) {
+        if (before) dropPrints(before.prints)
+        before = garment
+      }
     } finally {
       const next = () => {
         showing = false
@@ -403,7 +413,7 @@ async function dressDraft(draft: Draft): Promise<Worn | null> {
   const pattern = draft.areas[0]?.pattern
   if (pattern) {
     const shirt = shirtOf(wearer)
-    return shirt ? { shirt, prints: [printOf(await finishedSheet(shirt, wearer, draft.areas, color, quick ? QUICK : SIDE), WHOLE)], base: insideOf(shirt, pattern) } : null
+    return shirt ? { shirt, prints: [printOf(await finishedSheet(shirt, wearer, draft.areas, color, quick || dragging ? QUICK : SIDE), WHOLE)], base: insideOf(shirt, pattern) } : null
   }
   const own = lead(color)
   const guides = usable(color)
@@ -412,11 +422,14 @@ async function dressDraft(draft: Draft): Promise<Worn | null> {
   })))
 }
 
-function drawInto(canvas: HTMLCanvasElement, { shirt, prints, base }: Worn, way: number): void {
+/** True: the graphics card did it, so it can be done for each picture of the screen. */
+function drawInto(canvas: HTMLCanvasElement, { shirt, prints, base }: Worn, way: number): boolean {
   const ctx = canvas.getContext('2d')!
+  if (drawOnCard(ctx, shirt, prints, base, way)) return true
   const image = ctx.createImageData(canvas.width, canvas.height)
   drawWorn(shirt, prints, base, way, image)
   ctx.putImageData(image, 0, 0)
+  return false
 }
 
 /** Turns the preview to where a print is. */
@@ -456,8 +469,6 @@ function wireTurn(canvas: HTMLCanvasElement, way: () => number, to: (way: number
 
 /** After a change to the pattern. */
 function patterned(): void {
-  const canvas = canvasOf(spot, 0)
-  if (canvas) flats.add(canvas)
   showWorn()
   footer()
 }
@@ -469,10 +480,10 @@ async function paintPlace(ctx: CanvasRenderingContext2D, side: number, color: Ga
   const { place, part } = color[own]!.areas[index]
   const pattern = draft?.areas[0].pattern
   if (!shirt || !place || !pattern) return
-  const flat = await patternSheet(shirt, pattern, color, own, quick ? QUICK : SIDE)
+  const flat = await patternSheet(shirt, pattern, color, own, SIDE)
   const [a, b, c, d, e, f] = place
   ctx.save()
-  ctx.setTransform(a * side / SIDE, d * side / SIDE, b * side / SIDE, e * side / SIDE, c * side, f * side)
+  ctx.transform(a * side / SIDE, d * side / SIDE, b * side / SIDE, e * side / SIDE, c * side, f * side)
   ctx.clip(shapeOn(shirt, typeof part === 'number' ? part : shirt.parts.findIndex(item => item.name === part), SIDE))
   ctx.drawImage(flat, 0, 0, SIDE, SIDE)
   ctx.restore()
@@ -485,6 +496,8 @@ interface Worn { shirt: Shirt; prints: WornPrint[]; base: number[] }
 const ROUND = 14
 /** Pixels of a card's picture, at most. */
 const CARD = 420
+/** Of the whole cloth of a garment on a card. */
+const CARD_SHEET = 1024
 const worn = new Map<string, { made: string; garment: Promise<Worn | null>; ready?: Worn | null }>()
 /** How far each piece is turned. */
 const turns = new Map<string, number>()
@@ -507,10 +520,12 @@ const shapeOf = async (garment: Garment, color: GarmentColor, who: Who): Promise
   return shirtOf(who, garment) ?? (model ? await modelOf(model) : null)
 }
 
+const resized = (at: number[], size: number) => at.map((value, k) => k > 5 ? value : (value - (k % 3 === 2 ? 0.5 : 0)) / size + (k % 3 === 2 ? 0.5 : 0))
+
 type Look = Pick<DraftArea, 'mode' | 'size' | 'items' | 'pattern'>
 
 /** A garment on its model with these prints, or null if it has no model. */
-async function dress(garment: Garment, color: GarmentColor, who: Who, looks: Look[]): Promise<Worn | null> {
+async function dress(garment: Garment, color: GarmentColor, who: Who, looks: Look[], side = SIDE): Promise<Worn | null> {
   const shirt = await shapeOf(garment, color, who)
   if (!shirt) return null
   const pattern = looks[0]?.pattern
@@ -519,7 +534,7 @@ async function dress(garment: Garment, color: GarmentColor, who: Who, looks: Loo
     const { mode, size, items } = looks[i] ?? { mode: 'keep', size: 1, items: [] }
     const layer = area.layers[0]
     if (pattern && !i) {
-      prints.push({ layer, print: printOf(await patternSheet(shirt, pattern, color, who), WHOLE) })
+      prints.push({ layer, print: printOf(await patternSheet(shirt, pattern, color, who, side), WHOLE) })
       continue
     }
     if (mode === 'none' || (mode === 'picture' && !items.length) || (area.place && !items.length)) continue
@@ -527,7 +542,7 @@ async function dress(garment: Garment, color: GarmentColor, who: Who, looks: Loo
     if (mode === 'keep' && !picture) continue
     for (const place of area.place ? [area.place] : area.at ?? []) {
       // A larger print has smaller numbers, around the middle of the picture.
-      const at = place.map((value, k) => k > 5 ? value : (value - (k % 3 === 2 ? 0.5 : 0)) / (area.wide ? 1 : size) + (k % 3 === 2 ? 0.5 : 0))
+      const at = resized(place, area.wide ? 1 : size)
       // As large as it is on the page, so that small letters stay clear.
       const side = Math.min(SIDE, Math.max(32, Math.ceil(printSide(shirt, at, 560, 560))))
       const { canvas, ctx } = newCanvas(side)
@@ -541,24 +556,27 @@ async function dress(garment: Garment, color: GarmentColor, who: Who, looks: Loo
 }
 
 /** The piece on its model, or null if the flat picture is all there is. */
-async function wear3d(piece: Piece): Promise<Worn | null> {
+async function wear3d(piece: Piece, inLibrary: boolean): Promise<Worn | null> {
   const found = catalog && findColor(catalog, piece.base)
   if (!found) return null
   // Without its design there is nothing to draw, only the game's own files.
-  const design = piece.areas.every(area => area.mode !== 'picture') ? [] : await designOf(piece.id).catch(() => null)
+  const design = piece.areas.every(area => area.mode !== 'picture') ? [] : await designOf(piece.id, inLibrary).catch(() => null)
   if (!design || piece.areas.some((area, i) => area.mode === 'picture' && !design[i]?.items.length && !design[i]?.pattern)) return null
-  return dress(found.garment, found.color, lead(found.color), piece.areas.map((area, i) => ({ ...area, items: design[i]?.items ?? [], pattern: design[i]?.pattern })))
+  return dress(found.garment, found.color, lead(found.color), piece.areas.map((area, i) => ({ ...area, items: design[i]?.items ?? [], pattern: design[i]?.pattern })), CARD_SHEET)
 }
 
+/** A piece can be in the library and in the game, and not be the same in both. */
+const keyOf = (canvas: HTMLCanvasElement) => `${view} ${canvas.dataset.thumb}`
 /** Loads the garment of a card, once until the piece changes. */
 function wireCard(canvas: HTMLCanvasElement): void {
-  const piece = list?.pieces.find(item => item.id === canvas.dataset.thumb)
+  const piece = shownList()?.pieces.find(item => item.id === canvas.dataset.thumb)
   if (!piece || !catalog) return
+  const key = keyOf(canvas)
   const made = JSON.stringify([piece.base, piece.areas, piece.thumb?.length])
-  let own = worn.get(piece.id)
+  let own = worn.get(key)
   if (own?.made !== made) {
-    own = { made, garment: wear3d(piece).catch(() => null) }
-    worn.set(piece.id, own)
+    own = { made, garment: wear3d(piece, view === 'library').catch(() => null) }
+    worn.set(key, own)
   }
   const mine = own
   void mine.garment.then(garment => {
@@ -566,17 +584,17 @@ function wireCard(canvas: HTMLCanvasElement): void {
     if (!garment || !canvas.isConnected) return
     canvas.tabIndex = 0
     canvas.setAttribute('aria-label', `${piece.name}. Turn it with the arrow keys or by dragging.`)
-    wireTurn(canvas, () => turns.get(piece.id) ?? 0, way => { turns.set(piece.id, way); drawCard(canvas, garment) })
+    wireTurn(canvas, () => turns.get(key) ?? 0, way => { turns.set(key, way); drawCard(canvas, garment) })
     paints.set(canvas, (paints.get(canvas) ?? 0) + 1)
     drawCard(canvas, garment)
     spin()
   })
 }
 
-function drawCard(canvas: HTMLCanvasElement, garment: Worn): void {
+function drawCard(canvas: HTMLCanvasElement, garment: Worn): boolean {
   const side = Math.min(CARD, Math.round(canvas.clientWidth * devicePixelRatio)) || canvas.width
   if (canvas.width !== side) canvas.width = canvas.height = side
-  drawInto(canvas, garment, turns.get(canvas.dataset.thumb!) ?? 0)
+  return drawInto(canvas, garment, turns.get(keyOf(canvas)) ?? 0)
 }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)')
@@ -588,151 +606,120 @@ function spin(): void {
   let last = performance.now()
   const step = () => {
     const cards = still.matches || document.hidden || !document.hasFocus() ? []
-      : [...document.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]')].filter(canvas => worn.get(canvas.dataset.thumb!)?.ready)
+      : [...document.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]')].filter(canvas => worn.get(keyOf(canvas))?.ready)
     if (!cards.length) { spinning = false; return }
     const now = performance.now()
     const by = Math.min(0.2, (now - last) / 1000) / ROUND * Math.PI * 2
     last = now
+    let smooth = true
     for (const canvas of cards) {
       const { top, bottom } = canvas.getBoundingClientRect()
       // It holds while someone looks closer.
       if (bottom < 0 || top > innerHeight || canvas.matches(':hover, :focus-visible, :active')) continue
-      turns.set(canvas.dataset.thumb!, (turns.get(canvas.dataset.thumb!) ?? 0) + by)
-      drawCard(canvas, worn.get(canvas.dataset.thumb!)!.ready!)
+      turns.set(keyOf(canvas), (turns.get(keyOf(canvas)) ?? 0) + by)
+      smooth = drawCard(canvas, worn.get(keyOf(canvas))!.ready!) && smooth
     }
-    // Drawing takes at most a third of the time.
-    setTimeout(() => requestAnimationFrame(step), Math.max(25, (performance.now() - now) * 2))
+    // Without a graphics card, drawing takes at most a third of the time.
+    if (smooth) requestAnimationFrame(step)
+    else setTimeout(() => requestAnimationFrame(step), Math.max(25, (performance.now() - now) * 2))
   }
   requestAnimationFrame(step)
 }
 
 // ---- the prints on the page ----
 
-const itemsOf = (area: DraftArea, side: number): Item[] => side ? area.other ?? [] : area.items
-
-function corners(item: Item): [number, number][] {
-  const [cos, sin] = [Math.cos(item.turn * Math.PI / 180), Math.sin(item.turn * Math.PI / 180)]
-  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([a, b]) => {
-    const [x, y] = [a * item.w / 2, b * item.w * item.ratio / 2]
-    return [item.x + x * cos - y * sin, item.y + x * sin + y * cos]
-  })
+const foundNow = () => catalog && draft && findColor(catalog, draft.base)
+/** Whose print is open. */
+const whoNow = (color: GarmentColor, which = side): Who => which ? second(lead(color)) : lead(color)
+const guideNow = () => {
+  const found = foundNow()
+  return found && usable(found.color)[whoNow(found.color)]?.areas[spot]
 }
 
-function inItem(item: Item, x: number, y: number): boolean {
-  const [cos, sin] = [Math.cos(item.turn * Math.PI / 180), Math.sin(item.turn * Math.PI / 180)]
-  const [dx, dy] = [x - item.x, y - item.y]
-  return Math.abs(dx * cos + dy * sin) <= item.w / 2 && Math.abs(dy * cos - dx * sin) <= item.w * item.ratio / 2
+function printNow(): Print | null {
+  const found = foundNow()
+  const area = draft?.areas[spot]
+  const guide = guideNow()
+  if (!found || !draft || !area || !guide) return null
+  const { garment, color } = found
+  const { shape } = garment
+  const [mine, others] = side ? [area.other ?? [], area.items] : [area.items, area.other ?? []]
+  return {
+    index: spot, items: mine, blank: !!shape, wide: !!guide.wide, mode: area.mode, size: area.size, who: whoNow(color),
+    places: draft.areas.flatMap((one, index) => shape && !index ? [] : [{ index, name: usable(color)[lead(color)]!.areas[index].name ?? `Print ${index + 1}`, count: one.mode === 'picture' ? one.items.length : 0 }]),
+    both: hasBoth(color), split: !!area.other, copy: !!area.other && !mine.length && others.length > 0, pair: !!(shape?.m ?? shape?.f)?.pair,
+  }
+}
+async function clothBelow(index: number, which: number): Promise<studio.Cloth | null> {
+  const found = foundNow()
+  if (!found || !draft) return null
+  const { garment, color } = found
+  const who = whoNow(color, which)
+  const area = usable(color)[who]?.areas[index]
+  const { size = 1 } = draft.areas[index] ?? {}
+  const shirt = area && await shapeOf(garment, color, who)
+  if (!shirt) return null
+  if (area.place) {
+    const fields = fieldsOf(shirt, area.place, placesOf(shirt, color, who).find(({ place }) => place === area.place)?.part)
+    return fields.length ? { fields, all: fields, type: garment.type, name: area.name, blank: true } : null
+  }
+  const all = (area.at ?? []).map(at => fieldsOf(shirt, resized(at, area.wide ? 1 : size)))
+  // A whole garment has a few large pieces of cloth. A print is on one, and a few threads of others.
+  const fields = area.wide ? all[0]?.filter(field => field.share > 0.02).slice(0, 6) : all[0]?.slice(0, 1)
+  return fields?.length ? { fields, all: all.flat(), type: garment.type, blank: false } : null
+}
+/** What is below the layers of the open print. */
+async function below(ctx: CanvasRenderingContext2D, size: number): Promise<void> {
+  const found = foundNow()
+  const guide = guideNow()
+  if (!found || !guide || !draft) return
+  if (guide.place) return paintPlace(ctx, size, found.color, spot)
+  const { mode } = draft.areas[spot]
+  ctx.fillStyle = found.color.rgb
+  ctx.fillRect(0, 0, size, size)
+  const picture = mode === 'none' ? null : await printOfGame(guide.picture)
+  ctx.globalAlpha = mode === 'picture' ? 0.28 : 1
+  if (picture) ctx.drawImage(picture, 0, 0, size, size)
+  ctx.globalAlpha = 1
+}
+const printOfGame = (name: string) => guide(name)
+/** White on dark cloth, and dark on light cloth. */
+function inkFor(): string {
+  const [r, g, b] = colorOf(draft?.areas[0]?.pattern?.bands[0].color ?? foundNow()?.color.rgb ?? '#000000')
+  return r * 0.3 + g * 0.6 + b * 0.1 > 130 ? '#141414' : '#ffffff'
 }
 
 const paints = new WeakMap<HTMLCanvasElement, number>()
 
+/** The still pictures: garments to choose from, and pieces until they turn. */
 async function paint(canvas: HTMLCanvasElement): Promise<void> {
   const turn = (paints.get(canvas) ?? 0) + 1
   paints.set(canvas, turn)
   const side = canvas.width
-  const index = canvas.dataset.area === undefined ? -1 : Number(canvas.dataset.area)
-  const area = draft?.areas[index]
-  const which = Number(canvas.dataset.side)
   const { canvas: next, ctx } = newCanvas(side)
-  if (draft?.areas[0]?.pattern && area && catalog) {
-    const { color } = findColor(catalog, draft.base)!
-    ctx.fillStyle = '#1f5248'
-    ctx.fillRect(0, 0, side, side)
-    await paintPlace(ctx, side, color, index)
-    await drawItems(ctx, area.items, side)
-  } else if (canvas.dataset.thumb) {
+  if (canvas.dataset.thumb) {
     // The turning garment draws over it.
-    const thumb = list?.pieces.find(piece => piece.id === canvas.dataset.thumb)?.thumb
+    const thumb = shownList()?.pieces.find(piece => piece.id === canvas.dataset.thumb)?.thumb
     const picture = thumb && await decode(thumb)
     if (picture) ctx.drawImage(picture, 0, 0, side, side)
   } else {
     ctx.fillStyle = canvas.dataset.rgb ?? '#000000'
     ctx.fillRect(0, 0, side, side)
-    const picture = area?.mode === 'none' ? null : await guide(canvas.dataset.guide!)
-    ctx.globalAlpha = area?.mode === 'picture' ? 0.28 : 1
+    const picture = await guide(canvas.dataset.guide!)
     if (picture) ctx.drawImage(picture, 0, 0, side, side)
-    ctx.globalAlpha = 1
-    if (area?.mode === 'picture') await drawItems(ctx, itemsOf(area, which), side)
   }
-  if (paints.get(canvas) !== turn) return
-  const chosen = area && selected?.area === index && selected.side === which && itemsOf(area, which)[selected.index]
-  if (chosen) {
-    const points = corners(chosen)
-    ctx.beginPath()
-    points.forEach(([x, y], i) => i ? ctx.lineTo(x * side, y * side) : ctx.moveTo(x * side, y * side))
-    ctx.closePath()
-    for (const [color, width] of [['#000000', 4], ['#ffffff', 2]] as const) {
-      ctx.strokeStyle = color
-      ctx.lineWidth = width
-      ctx.stroke()
-    }
-    for (const [x, y] of points) {
-      ctx.fillStyle = '#ffffff'
-      ctx.strokeStyle = '#000000'
-      ctx.beginPath()
-      ctx.arc(x * side, y * side, 8, 0, 7)
-      ctx.fill()
-      ctx.stroke()
-    }
-  }
-  canvas.getContext('2d')!.drawImage(next, 0, 0)
-}
-
-const canvasOf = (area: number, side: number) => document.querySelector<HTMLCanvasElement>(`canvas[data-area="${area}"][data-side="${side}"]`)
-
-/** After a change to a print: the picture, its buttons if they are others, and what is still missing. */
-function changed(area: number, side: number, tools = true): void {
-  const canvas = canvasOf(area, side)
-  if (canvas) flats.add(canvas)
-  showWorn()
-  const host = tools && document.querySelector<HTMLElement>(`[data-tools="${area}-${side}"]`)
-  if (host && draft) {
-    host.innerHTML = renderTools(itemsOf(draft.areas[area], side), ` data-area="${area}" data-side="${side}"`,
-      selected?.area === area && selected.side === side ? selected.index : -1)
-  }
-  footer()
+  if (paints.get(canvas) === turn) canvas.getContext('2d')!.drawImage(next, 0, 0)
 }
 
 function footer(): void {
-  for (const copy of document.querySelectorAll<HTMLButtonElement>('[data-do="copy"]')) {
-    const area = draft?.areas[Number(copy.dataset.area)]
-    const side = Number(copy.dataset.side)
-    if (area) copy.hidden = !itemsOf(area, 1 - side).length || !!itemsOf(area, side).length
-  }
-  const save = byId<HTMLButtonElement>('clothes-save')
   const text = byId('clothes-missing')
-  if (!save || !text || !draft || !catalog) return
+  if (!text || !draft || !catalog) return
   const wrong = missing(catalog, draft)
-  if (!desk.busy()) text.textContent = wrong
-  save.disabled = !!wrong || desk.busy()
+  if (!desk.busy()) text.innerHTML = renderMissing(catalog, draft, step)
+  document.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(save => { save.disabled = !!wrong || desk.busy() })
 }
 
-function choose(next: Page['selected']): void {
-  const before = selected
-  selected = next
-  if (before && (before.area !== next?.area || before.side !== next.side)) changed(before.area, before.side)
-  if (next) changed(next.area, next.side)
-  if (next && next.area !== before?.area) void turnTo(next.area)
-}
-
-function add(area: number, side: number, item: Item): void {
-  const items = draft && itemsOf(draft.areas[area], side)
-  if (!items) return
-  items.push(item)
-  choose({ area, side, index: items.length - 1 })
-}
-
-/** The middle and width of the game's print, where the user's goes first. */
-function start(area: number, side: number, ratio: number): Pick<Item, 'x' | 'y' | 'w' | 'ratio' | 'turn'> {
-  const color = findColor(catalog!, draft!.base)!.color
-  const own = lead(color)
-  const guide = usable(color)[side ? own === 'm' ? 'f' : 'm' : own]!.areas[area]
-  const [left, top, right, bottom] = guide.wide ? [0.05, 0.4, 0.35, 0.7] : guide.box
-  const w = Math.max(0.08, Math.min(right - left, (bottom - top) / ratio))
-  return { x: (left + right) / 2, y: (top + bottom) / 2, w, ratio, turn: 0 }
-}
-
-async function addPicture(file: Blob, area: number, side: number): Promise<void> {
+async function addPicture(file: Blob, tile = false): Promise<void> {
   const picture = await createImageBitmap(file).catch(() => null)
   if (!picture) throw new Error('This picture could not be read. Use a PNG, JPG or WebP file.')
   const scale = Math.min(1, SIDE / Math.max(picture.width, picture.height))
@@ -743,13 +730,12 @@ async function addPicture(file: Blob, area: number, side: number): Promise<void>
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(picture, 0, 0, canvas.width, canvas.height)
   picture.close()
-  const pattern = draft?.areas[area]?.pattern
+  const pattern = tile && draft?.areas[0]?.pattern
   if (pattern) {
-    pattern.src = small(canvas)
+    studio.remember()
+    pattern.src = studio.small(canvas)
     desk.redraw()
-    return
-  }
-  add(area, side, { kind: 'picture', src: small(canvas), ...start(area, side, canvas.height / canvas.width) })
+  } else studio.addPicture(studio.small(canvas), canvas.height / canvas.width)
 }
 
 /** The flat garment as a picture, to paint in another program. */
@@ -785,127 +771,25 @@ async function loadPainted(file: File): Promise<void> {
   const color = mainColor(paintOf(shirt, picture, SIDE / 4, newCanvas).getContext('2d')!.getImageData(0, 0, SIDE / 4, SIDE / 4).data)
   picture.close()
   if (!color) throw new Error('There is nothing on the cloth in this picture. Paint inside the lines of the template.')
+  studio.remember()
   // The lining gets the color of most of the cloth, unless the user or the other one's template chose it.
   const { sheets } = pattern
   const follows = sheets?.m || sheets?.f ? !!sheets[who]?.color && sheets[who].color === pattern.bands[0].color : true
   if (follows) pattern.bands[0].color = color
-  pattern.sheets = { ...sheets, [who]: { src: small(canvas), ...follows ? { color } : {} } }
+  pattern.sheets = { ...sheets, [who]: { src: studio.small(canvas), ...follows ? { color } : {} } }
   pattern.kind = 'sheet'
   wearer = who
   desk.redraw()
   hush()
 }
 
-/** Photos are large as PNG. */
-function small(canvas: HTMLCanvasElement): string {
-  const data = canvas.toDataURL('image/png')
-  return data.length < 1.5e6 ? data : canvas.toDataURL('image/webp', 0.95)
-}
-
-/** Takes out what is connected to the edge and has its color. */
-async function cut(item: Item): Promise<void> {
-  if (item.whole) {
-    item.src = item.whole
-    delete item.whole
-    return
-  }
-  const picture = await decode(item.src!)
-  if (!picture) return
-  const canvas = document.createElement('canvas')
-  const [width, height] = [canvas.width = picture.width, canvas.height = picture.height]
-  const ctx = canvas.getContext('2d')!
-  ctx.drawImage(picture, 0, 0)
-  const image = ctx.getImageData(0, 0, width, height)
-  const px = image.data
-  const edge: number[] = []
-  for (let x = 0; x < width; x++) edge.push(x, x + (height - 1) * width)
-  for (let y = 0; y < height; y++) edge.push(y * width, y * width + width - 1)
-  const solid = edge.filter(i => px[i * 4 + 3] > 200)
-  if (solid.length < edge.length / 4) throw new Error('This picture has no background to remove.')
-  const middle = [0, 1, 2].map(part => solid.map(i => px[i * 4 + part]).sort((a, b) => a - b)[solid.length >> 1])
-  const away = (i: number) => Math.abs(px[i * 4] - middle[0]) + Math.abs(px[i * 4 + 1] - middle[1]) + Math.abs(px[i * 4 + 2] - middle[2])
-  const seen = new Uint8Array(width * height)
-  const next = edge.filter(i => away(i) < 60 && !seen[i] && (seen[i] = 1))
-  while (next.length) {
-    const i = next.pop()!
-    px[i * 4 + 3] = 0
-    const x = i % width
-    for (const near of [x > 0 ? i - 1 : -1, x + 1 < width ? i + 1 : -1, i - width, i + width]) {
-      if (near < 0 || near >= seen.length || seen[near]) continue
-      seen[near] = 1
-      const far = away(near)
-      if (far < 60) next.push(near)
-      // The soft edge is a mix with the background.
-      else if (far < 180) px[near * 4 + 3] = Math.round(px[near * 4 + 3] * (far - 60) / 120)
-    }
-  }
-  ctx.putImageData(image, 0, 0)
-  item.whole = item.src
-  item.src = small(canvas)
-}
-
-function wireCanvas(canvas: HTMLCanvasElement): void {
-  const area = Number(canvas.dataset.area)
-  const side = Number(canvas.dataset.side)
-  const items = () => draft?.areas[area]?.mode === 'picture' && !desk.busy() ? itemsOf(draft.areas[area], side) : []
-  const at = (event: PointerEvent): [number, number] => {
-    const box = canvas.getBoundingClientRect()
-    return [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height]
-  }
-  canvas.onpointerdown = event => {
-    const all = items()
-    if (event.button || !all.length) return
-    const [x, y] = at(event)
-    const now = selected?.area === area && selected.side === side ? all[selected.index] : undefined
-    const sized = now && corners(now).some(([a, b]) => Math.hypot(a - x, b - y) < 0.035)
-    const index = sized ? selected!.index : now && inItem(now, x, y) ? selected!.index : all.reduce((top, item, i) => inItem(item, x, y) ? i : top, -1)
-    choose(index < 0 ? undefined : { area, side, index })
-    const item = all[index]
-    if (!item) return
-    canvas.setPointerCapture(event.pointerId)
-    const from = { ...item }
-    const reach = Math.hypot(x - item.x, y - item.y)
-    canvas.onpointermove = move => {
-      const [a, b] = at(move)
-      if (sized) item.w = Math.min(2, Math.max(0.03, from.w * Math.hypot(a - item.x, b - item.y) / Math.max(reach, 0.01)))
-      else {
-        item.x = Math.min(1, Math.max(0, from.x + a - x))
-        item.y = Math.min(1, Math.max(0, from.y + b - y))
-        // It holds a little in the middle of the square.
-        if (Math.abs(item.x - 0.5) < 0.012) item.x = 0.5
-      }
-      flats.add(canvas)
-      showWorn()
-    }
-    canvas.onpointerup = canvas.onpointercancel = () => {
-      canvas.onpointermove = canvas.onpointerup = canvas.onpointercancel = null
-      changed(area, side)
-    }
-  }
-  canvas.onkeydown = event => {
-    const item = selected?.area === area && selected.side === side ? items()[selected.index] : undefined
-    const step = event.shiftKey ? 0.05 : 0.005
-    const way = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[event.key]
-    if (!item || (!way && event.key !== 'Delete')) return
-    event.preventDefault()
-    if (way) {
-      item.x = Math.min(1, Math.max(0, item.x + way[0] * step))
-      item.y = Math.min(1, Math.max(0, item.y + way[1] * step))
-      changed(area, side, false)
-    } else {
-      items().splice(selected!.index, 1)
-      choose(undefined)
-      changed(area, side)
-    }
-  }
-}
-
 /** Fields of the page. `done` is the end of an edit. */
 function edit(input: HTMLInputElement | HTMLSelectElement, done: boolean): void {
-  const { clothes: key, area, side, index } = input.dataset
+  moving(input, done)
+  if (studio.edit(input, done)) return
+  const { clothes: key } = input.dataset
   if (!key || !catalog) return
   const { value } = input
-  moving(input, done)
   if (key === 'type' || key === 'query') {
     if (filter[key] === value) return
     filter = { ...filter, [key]: value }
@@ -916,9 +800,6 @@ function edit(input: HTMLInputElement | HTMLSelectElement, done: boolean): void 
   if (!draft) return
   const pattern = draft.areas[0]?.pattern
   if (pattern && editPattern(pattern, input, key, done)) return
-  const part = area === undefined ? undefined : draft.areas[Number(area)]
-  const item = part && index !== undefined ? itemsOf(part, Number(side))[Number(index)] : undefined
-  const show = (text: string) => { if (input.nextElementSibling instanceof HTMLOutputElement) input.nextElementSibling.textContent = text }
   switch (key) {
     case 'name': draft.name = value; break
     case 'price': draft.price = Number(value); break
@@ -937,40 +818,6 @@ function edit(input: HTMLInputElement | HTMLSelectElement, done: boolean): void 
       draft.stores = draft.stores?.filter(id => id !== value) ?? []
       if ((input as HTMLInputElement).checked) draft.stores.push(value)
       break
-    case 'split':
-      if (!part || !done) return
-      part.other = (input as HTMLInputElement).checked ? structuredClone(secondOf(Number(area)) ?? part.items) : null
-      if (selected?.area === Number(area)) selected = undefined
-      desk.redraw()
-      return
-    case 'size':
-      if (part) part.size = Number(value) / 100
-      showWorn()
-      show(`${value}%`)
-      break
-    default:
-      if (!item) return
-      if (key === 'w') { item.w = Number(value) / 100; show(`${value}%`) }
-      else if (key === 'turn') { item.turn = Number(value); show(`${value}°`) }
-      else {
-        const before = measure(item)
-        if (key === 'text') item.text = value
-        else if (key === 'font') item.font = value
-        else if (key === 'color') item.color = value
-        else if (key === 'outline') item.outline = value
-        // The letters keep their size, as long as all of them fit.
-        const width = measure(item)
-        item.w = Math.min(Math.max(1, item.w), item.w * width / before)
-        item.ratio = 240 / width
-        const size = input.closest('.tools')?.querySelector<HTMLInputElement>('[data-clothes="w"]')
-        if (size) {
-          size.value = String(Math.round(item.w * 100))
-          size.nextElementSibling!.textContent = `${size.value}%`
-        }
-      }
-      // The buttons only change with a new outline. Replacing them would close the color window.
-      changed(Number(area), Number(side), key === 'outline' && done)
-      return
   }
   footer()
 }
@@ -979,6 +826,8 @@ function edit(input: HTMLInputElement | HTMLSelectElement, done: boolean): void 
 function editPattern(pattern: Pattern, input: HTMLInputElement | HTMLSelectElement, key: string, done: boolean): boolean {
   const { value } = input
   const band = pattern.bands[Number(input.dataset.band)]
+  studio.remember(`${key} ${input.dataset.band}`)
+  if (done) studio.settled()
   const [group, part] = key.split('-') as [string, 'collar' | 'cuffs' | 'sleeves' | 'seam']
   if (key === 'kind') {
     if (!done) return true
@@ -1027,14 +876,15 @@ export function mount(): void {
     if (input.id !== 'clothes-file') return edit(input, true)
     const file = input.files?.[0]
     input.value = ''
-    if (file && draft && !desk.busy()) void (target.painted ? loadPainted(file) : addPicture(file, target.area, target.side)).catch(error => fail(error))
+    if (file && draft && !desk.busy()) void (target === 'painted' ? loadPainted(file) : addPicture(file, target === 'tile')).catch(error => fail(error))
   }
-  page.querySelectorAll<HTMLCanvasElement>('canvas[data-area]').forEach(wireCanvas)
+  studio.mount()
+  flat = true
   const worn = byId<HTMLCanvasElement>('clothes-worn')
   if (worn) {
     wireTurn(worn, () => turn, way => { turn = way; showWorn(true) })
-    showWorn()
   }
+  showWorn()
   paintAll(page)
   page.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]').forEach(wireCard)
   spin()
@@ -1079,7 +929,9 @@ function wear(garment: Garment, color: GarmentColor): void {
     draft.section = (sections.find(section => section.id === own.section) ?? sections[0])?.id ?? ''
     draft.stores = null
   }
-  selected = undefined
+  if (!before || before.garment !== garment) { studio.forget(); step = 'design' }
+  studio.leave()
+  if (!draft.areas[spot]?.other) side = 0
   choosing = false
   desk.redraw()
 }
@@ -1087,22 +939,26 @@ function wear(garment: Garment, color: GarmentColor): void {
 /** Who wears it first, and from where the print is seen. */
 function startView(garment: Garment, color: GarmentColor): void {
   const on = shownOn(garment, color)
-  ;[spot, turn, wearer] = [1, 0, on.includes(lead(color)) ? lead(color) : on[0] ?? lead(color)]
+  ;[spot, side, turn, wearer] = [garment.shape ? 1 : 0, 0, 0, on.includes(lead(color)) ? lead(color) : on[0] ?? lead(color)]
   turnToSpot()
   void turnTo(0)
 }
 
 type Design = Pick<DraftArea, 'mode' | 'size' | 'items' | 'other' | 'pattern'>[]
-const designOf = async (id: string): Promise<Design> => JSON.parse(await invoke<string>('clothes_design', { config: open.folder, id })).areas
+async function designOf(id: string, inLibrary: boolean): Promise<Design> {
+  const { areas } = JSON.parse(await invoke<string>('clothes_design', { config: folderOf(inLibrary), id })) as { areas: Design }
+  return areas.map(area => ({ ...area, items: tidy(area.items), other: area.other && tidy(area.other) }))
+}
 
 async function openPiece(id: string): Promise<void> {
-  const piece = list?.pieces.find(item => item.id === id)
+  const inLibrary = view === 'library'
+  const piece = shownList()?.pieces.find(item => item.id === id)
   if (!piece || !catalog) return
-  if (draft && draft.id !== id && !await discard()) return
+  if (draft && (draft.id !== id || !!draft.library !== inLibrary) && !await discard()) return
   // Without a design its pictures are still there, only not to change.
-  const areas = await designOf(id).catch(() => [])
+  const areas = await designOf(id, inLibrary).catch(() => [])
   draft = {
-    ...structuredClone(piece),
+    ...structuredClone(piece), library: inLibrary,
     areas: piece.areas.map((area, i) => {
       const next: DraftArea = { mode: areas[0]?.pattern ? 'picture' : area.mode, size: area.size, items: areas[i]?.items ?? [], other: areas[i]?.other ?? null }
       if (areas[i]?.pattern) next.pattern = areas[i].pattern
@@ -1110,7 +966,8 @@ async function openPiece(id: string): Promise<void> {
       return next
     }),
   }
-  selected = undefined
+  studio.forget()
+  step = 'design'
   const found = findColor(catalog, draft.base)
   if (found) startView(found.garment, found.color)
   choosing = !found
@@ -1123,14 +980,16 @@ async function discard(): Promise<boolean> {
   if (draft && !await ask('Discard your draft?', [`${draft.name || 'The new piece'} ${draft.id ? 'stays as it was saved.' : 'is not saved yet.'}`], 'Discard')) return false
   draft = undefined
   editing = false
+  studio.forget()
   return true
 }
 
-async function save(): Promise<void> {
+async function save(toLibrary = false): Promise<void> {
   if (!draft || !catalog || missing(catalog, draft) || desk.busy()) return
   const work = draft
+  const inLibrary = toLibrary || !!work.library
   clearTimeout(rest)
-  quick = false
+  quick = dragging = false
   const all = catalog
   const { color } = findColor(all, work.base)!
   const own = lead(color)
@@ -1139,6 +998,7 @@ async function save(): Promise<void> {
   const old = !!work.id
   await desk.run(async () => {
     hush()
+    desk.step('Drawing your prints…')
     const areas: PieceArea[] = []
     let shop: HTMLCanvasElement | undefined
     const same = work.areas.every(unchanged)
@@ -1150,7 +1010,7 @@ async function save(): Promise<void> {
         areas.push({ mode: 'picture', size, [own]: await print(own), [other]: guides[other] ? await print(other) : null })
         continue
       }
-      if (guide.place && !area.items.length) {
+      if (guide.place && !shows(area.items)) {
         areas.push({ mode: 'keep', size: 1 })
         continue
       }
@@ -1194,7 +1054,7 @@ async function save(): Promise<void> {
       ctx.fillRect(0, 0, 240, 240)
       ctx.drawImage(tile, 20, 20, 200, 200)
     }
-    const last = list?.pieces.find(item => item.id === work.id)
+    const last = (inLibrary ? library : list)?.pieces.find(item => item.id === work.id)
     const keep = same && last && last.base.m === (work.base.m ?? null) && last.base.f === (work.base.f ?? null)
     const piece: Piece = {
       id: work.id, name: work.name.trim(), price: work.price, base: work.base, section: work.section, stores: work.stores, areas,
@@ -1202,24 +1062,46 @@ async function save(): Promise<void> {
       thumb: keep && last.thumb ? last.thumb : card.toDataURL('image/webp', 0.85),
     }
     const picture = JSON.stringify({ version: 1, areas: work.areas.map(({ mode, size, items, other, pattern }) => ({ mode, size, items, other, pattern })) })
-    const saved = await invoke<Piece>('clothes_save', { config: open.folder, piece, design: picture })
+    const saved = await invoke<Piece>('clothes_save', { config: folderOf(inLibrary), piece, design: picture })
     draft = undefined
     editing = false
+    view = inLibrary ? 'library' : 'clothes'
+    studio.forget()
     bitmaps.clear()
     const section = all.sections.find(item => item.id === saved.section)?.name ?? ''
-    say(`${saved.name} is ${old ? 'changed' : 'ready'}. ${list?.shelf ? 'Export it to use it in a game.' : `The next time you play, it is under ${section} at ${storeText(all, saved)}.`}`)
-  }, `${old ? 'Changing' : 'Making'} ${work.name.trim()}. This can take a minute.`)
+    say(`${saved.name} is ${old ? 'changed' : 'ready'}. ${inLibrary ? 'It is in your library.' : list?.shelf ? 'Export it to use it in a game.' : `The next time you play, it is under ${section} at ${storeText(all, saved)}.`}`)
+  }, `${old ? 'Changing' : 'Making'} ${work.name.trim()}…`)
 }
 
+const IN_USE = 'If someone wears it in your save, let them put on something else and save first.'
+
 async function remove(id: string): Promise<void> {
-  const piece = list?.pieces.find(item => item.id === id)
-  if (!piece || !await ask(`Remove ${piece.name}?`, list?.shelf ? ['Its design is deleted.']
-    : ['It is gone from the shops and the wardrobe the next time you play. Its design is deleted.', 'If someone wears it in your save, let them put on something else and save first.'], 'Remove')) return
+  const inLibrary = view === 'library'
+  const piece = shownList()?.pieces.find(item => item.id === id)
+  const here = inLibrary && !list?.shelf && list?.pieces.some(item => item.id === id)
+  if (!piece || !await ask(`Remove ${piece.name}${inLibrary ? ' from the library' : ''}?`, here ? ['It stays in the game. Only the copy in your library is deleted.'] : inLibrary || list?.shelf ? ['Its design is deleted.']
+    : ['It is gone from the shops and the wardrobe the next time you play. Its design is deleted.', IN_USE], 'Remove')) return
   await desk.run(async () => {
-    await invoke('clothes_remove', { config: open.folder, id })
-    if (draft?.id === id) draft = undefined
+    await invoke('clothes_remove', { config: folderOf(inLibrary), ids: [id] })
+    if (draft?.id === id && !!draft.library === inLibrary) draft = undefined
     say(`${piece.name} is removed.`)
-  }, `Removing ${piece.name}. This can take a minute.`)
+  }, `Removing ${piece.name}…`)
+}
+
+/** From the library into the game, or `back`. */
+async function move(ids: string[], back: boolean): Promise<void> {
+  const pieces = (back ? list : library)?.pieces.filter(piece => ids.includes(piece.id)) ?? []
+  if (!pieces.length || !list || list.shelf) return
+  const one = pieces.length === 1
+  const what = one ? pieces[0].name : `${pieces.length} pieces`
+  if (back && !await ask(`Take ${what} out of the game?`, [`${one ? 'It is' : 'They are'} gone from the shops and the wardrobe the next time you play, and ${one ? 'stays' : 'stay'} in your library.`, IN_USE], 'Take out')) return
+  // An open draft of one of them would be saved to where it no longer is.
+  if (draft?.id && ids.includes(draft.id) && !await discard()) return
+  await desk.run(async () => {
+    hush()
+    await invoke('clothes_move', { config: open.folder, ids: pieces.map(piece => piece.id), back })
+    say(back ? `${what} ${one ? 'is' : 'are'} only in your library now.` : `${what} ${one ? 'is' : 'are'} in the game the next time you play.`)
+  }, back ? `Taking out ${what}…` : `Putting ${what} in the game…`)
 }
 
 // ---- pieces as files ----
@@ -1254,7 +1136,7 @@ async function askExport(pieces: Piece[], chosen: string[]): Promise<{ ids: stri
 }
 
 async function bringOut(chosen: string[]): Promise<void> {
-  const here = list?.pieces ?? []
+  const [here, config, inGame] = [shownList()?.pieces ?? [], folderOf(), view === 'clothes' && !list?.shelf]
   if (!chosen.length || !here.length) return
   const wish = await askExport(here, chosen)
   if (!wish) return
@@ -1269,15 +1151,15 @@ async function bringOut(chosen: string[]): Promise<void> {
   if (!to.toLowerCase().endsWith(`.${end}`)) to += `.${end}`
   const what = one ? `${pieces[0].name} is` : `${pieces.length} pieces are`
   if (!pack) {
-    await invoke('clothes_export', { config: open.folder, ids, to })
+    await invoke('clothes_export', { config, ids, to })
     say(`${what} in ${to}`)
     return
   }
   await desk.run(async () => {
     hush()
-    await invoke('clothes_export', { config: open.folder, ids, to })
-    say(`${what} in ${to}. Put this file in the plugins folder a game runs with.${list?.shelf ? '' : ` The target you have open does not need it: ${one ? 'the piece is' : 'the pieces are'} there already.`}`)
-  }, `Making ${to.split(/[\\/]/).pop()}. This can take a minute.`)
+    await invoke('clothes_export', { config, ids, to })
+    say(`${what} in ${to}. Put this file in the plugins folder a game runs with.${!inGame ? '' : ` The target you have open does not need it: ${one ? 'the piece is' : 'the pieces are'} there already.`}`)
+  }, `Making ${to.split(/[\\/]/).pop()}…`)
 }
 
 /** What to do with pieces that are here already. Empty: nothing. */
@@ -1289,36 +1171,55 @@ async function askSame(names: string[]): Promise<string> {
   return answer
 }
 
-async function bringIn(): Promise<void> {
-  const from = await files.open({ multiple: true, filters: FILES })
+async function bringIn(some?: string[]): Promise<void> {
+  const from = some ?? await files.open({ multiple: true, filters: FILES })
   if (!from?.length) return
-  const found = await invoke<{ id: string; name: string; here: boolean }[]>('clothes_look', { config: open.folder, from })
+  const [config, inLibrary] = [folderOf(), view === 'library']
+  const found = await invoke<{ id: string; name: string; here: boolean }[]>('clothes_look', { config, from })
   const same = found.filter(piece => piece.here)
   const how = same.length ? await askSame(same.map(piece => piece.name)) : 'both'
   if (!how) return
-  if (how === 'replace' && same.some(piece => piece.id === draft?.id) && !await discard()) return
+  if (how === 'replace' && !!draft?.library === inLibrary && same.some(piece => piece.id === draft?.id) && !await discard()) return
   const what = found.length === 1 ? found[0].name : `${found.length} pieces`
   await desk.run(async () => {
     hush()
-    const came = await invoke<Piece[]>('clothes_import', { config: open.folder, from, replace: how === 'replace' })
-    say(came.length === 1 ? `${came[0].name} is here.` : `${came.length} pieces are here.`)
-  }, `Importing ${what}. This can take a minute.`)
+    const came = await invoke<Piece[]>('clothes_import', { config, from, replace: how === 'replace' })
+    say(`${came.length === 1 ? `${came[0].name} is` : `${came.length} pieces are`} ${inLibrary ? 'in your library' : 'here'}.`)
+  }, `Importing ${what}…`)
+}
+
+/** Files that were dropped on the window. */
+export async function dropped(from: string[]): Promise<void> {
+  if (desk.busy() || !catalog || document.querySelector('dialog[open]')) return
+  const packs = from.filter(path => /\.(clothing|asi)$/i.test(path))
+  if (studio.active() && !packs.length) {
+    const data = await invoke<string>('clothes_dropped', { from: from[0] })
+    const bytes = Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), char => char.charCodeAt(0))
+    return addPicture(new Blob([bytes], { type: /^data:([^;]+)/.exec(data)?.[1] }))
+  }
+  if (!packs.length) throw new Error('Only .clothing and .asi files can be added here. Pictures go on a print, in the step Design.')
+  if (editing) throw new Error('Go to your clothes or the library first, and drop the files there.')
+  await bringIn(packs)
 }
 
 /** What the buttons do, by the name in their `data-do`. */
 export async function act(name: string, from?: HTMLElement): Promise<void> {
-  const { id = '', area: areaText, side: sideText, index: indexText } = from?.dataset ?? {}
-  const area = Number(areaText ?? 0)
-  const side = Number(sideText ?? 0)
-  const index = Number(indexText ?? -1)
+  const { id = '' } = from?.dataset ?? {}
+  const area = Number(from?.dataset.area ?? 0)
   if (name === 'reload') return refresh()
   if (desk.busy()) return
   if (name === 'export') return bringOut([id])
-  if (name === 'export-all') return bringOut(list?.pieces.map(piece => piece.id) ?? [])
+  if (name === 'export-all') return bringOut(shownList()?.pieces.map(piece => piece.id) ?? [])
+  if (name === 'back' || name === 'library') {
+    editing = false
+    view = name === 'library' ? 'library' : 'clothes'
+    desk.redraw()
+    byId('bench')?.scrollTo(0, 0)
+    return
+  }
   if (!catalog) return
+  if (name.startsWith('l-')) return studio.act(name.slice(2), from)
   const part = draft?.areas[area]
-  const items = part ? itemsOf(part, side) : []
-  const item = items[index]
   switch (name) {
     case 'new':
       draft ??= { id: '', name: '', price: 45, base: {}, section: '', stores: null, areas: [] }
@@ -1336,15 +1237,30 @@ export async function act(name: string, from?: HTMLElement): Promise<void> {
     case 'remove':
       await remove(id)
       break
-    case 'back':
-      editing = false
+    case 'put-in':
+      await move([id], false)
+      break
+    case 'put-all': {
+      const on = new Set(list?.pieces.map(piece => piece.id))
+      await move(library ? batches(library)[Number(id)]?.pieces.map(piece => piece.id).filter(id => !on.has(id)) ?? [] : [], false)
+      break
+    }
+    case 'put-away':
+      await move([id], true)
+      break
+    case 'step':
+      step = id as Step
       desk.redraw()
+      byId('bench')?.scrollTo(0, 0)
       break
     case 'discard':
       if (await discard()) desk.redraw()
       break
     case 'save':
       await save()
+      break
+    case 'save-library':
+      await save(true)
       break
     case 'choose':
     case 'chosen':
@@ -1369,14 +1285,16 @@ export async function act(name: string, from?: HTMLElement): Promise<void> {
     }
     case 'mode':
       if (!part) break
+      studio.remember()
       part.mode = id as Mode
-      selected = undefined
       desk.redraw()
       break
     case 'spot':
       spot = Number(id)
-      selected = undefined
+      side = 0
+      studio.leave()
       turnToSpot()
+      void turnTo(spot)
       desk.redraw()
       break
     case 'wearer':
@@ -1391,61 +1309,22 @@ export async function act(name: string, from?: HTMLElement): Promise<void> {
       await saveTemplate()
       break
     case 'painted':
-      target = { area: 0, side: 0, painted: true }
+      target = 'painted'
       byId<HTMLInputElement>('clothes-file')?.click()
       break
     case 'tile':
-      target = { area: 0, side: 0 }
+      target = 'tile'
       byId<HTMLInputElement>('clothes-file')?.click()
       break
     case 'band-add':
     case 'band-drop': {
       const bands = draft?.areas[0]?.pattern?.bands
       if (!bands) break
+      studio.remember()
       if (name === 'band-drop') bands.splice(Number(from?.dataset.band), 1)
       else bands.push({ color: bands.at(-2)?.color ?? '#ffffff', width: bands.at(-1)!.width })
       desk.redraw()
       break
     }
-    case 'picture':
-      target = { area, side }
-      byId<HTMLInputElement>('clothes-file')?.click()
-      break
-    case 'words': {
-      const text: Item = { kind: 'text', text: 'Text', font: fonts[0], color: '#ffffff', outline: '', x: 0, y: 0, w: 0, ratio: 1, turn: 0 }
-      const place = start(area, side, 240 / measure(text))
-      add(area, side, { ...text, ...place, w: place.w / 2 })
-      document.querySelector<HTMLInputElement>(`[data-tools="${area}-${side}"] [data-clothes="text"]`)?.select()
-      break
-    }
-    case 'copy':
-      if (!part) break
-      if (side) part.other = structuredClone(part.items)
-      else part.items = structuredClone(part.other ?? [])
-      desk.redraw()
-      break
-    case 'center':
-      if (item) item.x = 0.5
-      if (item) item.y = 0.5
-      changed(area, side)
-      break
-    case 'front':
-      if (!item) break
-      items.push(...items.splice(index, 1))
-      choose({ area, side, index: items.length - 1 })
-      break
-    case 'cut':
-      if (item) await cut(item)
-      changed(area, side)
-      break
-    case 'no-outline':
-      if (item) item.outline = ''
-      changed(area, side)
-      break
-    case 'drop':
-      items.splice(index, 1)
-      choose(undefined)
-      changed(area, side)
-      break
   }
 }

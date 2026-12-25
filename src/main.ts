@@ -3,7 +3,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { act, connect, forget, leave, mount, now, page, refresh, unsaved } from './editor.ts'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { act, connect, dropped, forget, leave, mount, now, page, refresh, unsaved } from './editor.ts'
 import { ask, byId, choices, fail, hush, put, safe, say, work, type Folder } from './kit.ts'
 import './look.css'
 
@@ -13,8 +14,8 @@ interface Tool {
   action: 'Install' | 'Update' | 'Repair' | null; needed: boolean; back: string | null
 }
 interface Tools { tools: Tool[]; failure: string | null }
-/** How far the running work is, in percent where that is known. */
-interface Progress { text: string | null; percent: number | null }
+/** What the running work does now, and how far it is in percent where that is known. `until`: how far this step goes. */
+interface Progress { text: string | null; percent: number | null; until?: number | null }
 
 const OTHER = '?'
 let known: Places = { places: [], root: '', game: '' }
@@ -39,16 +40,18 @@ function folderName(root: string): string {
 function folderChoices(): [string, string][] {
   const names = known.places.map(place => folderName(place.root))
   return [...known.places.map(({ root }, i): [string, string] => [root, names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : root]),
-    ['', 'Only in this program'], [OTHER, 'Choose another folder…']]
+    ['', 'None'], [OTHER, 'Choose another folder…']]
 }
 
 function drawSide(): void {
-  const { pieces, ready, draft, editing } = now()
+  const { view, pieces, library, ready, draft, editing } = now()
+  const on = (yes: boolean) => yes ? ' aria-current="page"' : ''
   const news = box.tools.some(tool => tool.needed) ? 'needed' : box.tools.some(tool => tool.action) ? 'update' : ''
   const { root, game } = work.folder
   byId('side')!.innerHTML = `<p class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M14 6 4 12l4 9 5-3v16h14V18l5 3 4-9-10-6c-1 4-11 4-12 0z"/><path d="M20 13v19"/></svg>Vice<br>Clothes</p>
-    <nav><button type="button" data-do="back"${editing ? '' : ' aria-current="page"'}>Your clothes<span>${pieces || ''}</span></button>
-      <button type="button" data-do="new" id="clothes-new"${editing ? ' aria-current="page"' : ''}${ready ? inert() : ' disabled'}>${draft ? 'Your draft' : 'New piece'}</button></nav>
+    <nav><button type="button" data-do="back"${on(!editing && view === 'clothes')}>Your clothes<span>${pieces || ''}</span></button>
+      <button type="button" data-do="library"${on(!editing && view === 'library')}>Library<span>${library || ''}</span></button>
+      <button type="button" data-do="new" id="clothes-new"${on(editing)}${ready ? inert() : ' disabled'}>${draft ? 'Your draft' : 'New piece'}</button></nav>
     <label for="place">Target</label><select id="place"${inert()}>${choices(folderChoices(), known.root)}</select>
     <button type="button" class="plain" id="which">Which folder is it?</button>
     <p id="where" title="${safe(root)}">${safe(root || 'No game shows these pieces. Export them, or choose the folder of your runner.')}</p>
@@ -82,16 +85,25 @@ function drawTools(): void {
     <p class="row"><span class="grow">${asking ? 'Asking GitHub for newer versions…' : safe(box.failure)}</span>${asking ? '' : `<button type="button" id="look"${inert()}>Look for updates</button>`}</p>`
 }
 
+let pulling = 0
 /** The tape gets longer. Without a number it only shows that something goes on. */
-function drawProgress({ text, percent }: Progress): void {
+function drawProgress({ text, percent, until }: Progress): void {
   const host = byId('progress')!
+  clearInterval(pulling)
   host.hidden = !running
   if (host.hidden) return
-  if (text) byId('progress-text')!.textContent = text
+  byId('progress-text')!.textContent = running
+  byId('progress-step')!.textContent = text === running ? '' : text
   const bar = host.querySelector('progress')!
-  if (percent === null) bar.removeAttribute('value')
-  else bar.value = percent
-  host.querySelector('output')!.textContent = percent === null ? '' : `${percent}%`
+  let far = percent
+  const pull = () => {
+    if (far === null) bar.removeAttribute('value')
+    else bar.value = far
+    host.querySelector('output')!.textContent = far === null ? '' : `${Math.floor(far)}%`
+  }
+  pull()
+  // Within a long step it goes on slower and slower, and never past its end.
+  if (far !== null && until && until > far) pulling = window.setInterval(() => { far! += (until - far!) * 0.03; pull() }, 200)
 }
 
 // ---- the page ----
@@ -166,7 +178,7 @@ async function askFolder(): Promise<string | null> {
     <p>A folder around it is fine, too. The program finds the runner in there.</p>
     <p><b>Not the folder of the game</b>, the one with many <code>.rpf</code> files. If that is needed, there is a button for it on the left.</p>
     <p>The runner needs VISE 0.9.10 or newer. If it is missing, <b>Tools</b> installs it.</p>
-    <p class="tip">Only want to make files for others? Take “Only in this program” from the list, and export your pieces.</p>
+    <p class="tip">Only want to make files for others? Take “None” from the list: your pieces are then only in this program, and you export them.</p>
     <footer><button value="">Close</button><button value="yes" class="go"${running ? ' disabled' : ' autofocus'}>Choose a folder…</button></footer>`)
   return answer ? await pick({ title: 'Choose the folder of your runner', directory: true }) : null
 }
@@ -261,10 +273,14 @@ addEventListener('online', () => {
 })
 
 document.body.innerHTML = `<aside id="side"></aside><main id="bench">
-  <div id="progress" hidden><span id="progress-text" role="status"></span><output></output><progress max="100" aria-labelledby="progress-text"></progress></div>
+  <div id="progress" hidden><span id="progress-text" role="status"></span><output></output><progress max="100" aria-labelledby="progress-text"></progress><p id="progress-step" class="tip" role="status"></p></div>
   <section id="tool-list" hidden></section><p id="word" role="status"></p><div id="page"></div></main>`
-connect({ busy: () => !!running, run, redraw: drawPage })
-void listen<Progress>('step', ({ payload }) => drawProgress({ ...payload, text: payload.text ?? running }))
+connect({ busy: () => !!running, run, redraw: drawPage, step: text => drawProgress({ text, percent: null }) })
+void getCurrentWebview().onDragDropEvent(({ payload }) => {
+  document.body.classList.toggle('dropping', payload.type === 'enter' || payload.type === 'over')
+  if (payload.type === 'drop' && payload.paths.length) void dropped(payload.paths).catch(fail)
+})
+void listen<Progress>('step', ({ payload }) => drawProgress(payload))
 void getCurrentWindow().onCloseRequested(async event => {
   const name = unsaved()
   if (running || (name && (document.querySelector('dialog') || !await ask('Close without saving?', [`${name} is not saved yet.`], 'Close', 'Stay')))) event.preventDefault()

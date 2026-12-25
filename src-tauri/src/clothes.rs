@@ -15,7 +15,7 @@ use std::{
     io::{Cursor, Read, Write},
     os::windows::process::CommandExt, path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{Mutex, atomic::{AtomicUsize, Ordering}},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -58,6 +58,8 @@ pub struct Place {
     pub tools: PathBuf,
     /// The pieces are only kept here, and no game reads them.
     pub shelf: bool,
+    /// It is the library: a shelf that also knows which file each piece came with.
+    pub library: bool,
     /// The plugin and the link to the game's textures may be added if they are missing.
     pub prepare: bool,
     /// Where someone gets a newer VISE.
@@ -145,6 +147,8 @@ pub struct Clothes {
     /// The pieces are only kept here.
     pub shelf: bool,
     pub pieces: Vec<Piece>,
+    /// For the library: the file each piece came with, by the piece's id.
+    pub from: BTreeMap<String, String>,
     pub catalog: Option<Box<RawValue>>,
 }
 
@@ -651,28 +655,60 @@ struct Chunk {
     size: usize,
 }
 
+/// What is done now, and how far it all is.
+pub struct Step {
+    pub text: String,
+    pub percent: u64,
+    /// How far it can get before the next part is done.
+    pub until: u64,
+}
+
+#[derive(Default)]
+struct Done {
+    pictures: usize,
+    lists: usize,
+    share: usize,
+}
+
 struct Tools<'a> {
     dir: PathBuf,
     game: &'a Path,
     exe: &'a Path,
-    /// How much is done, and of how much.
-    done: AtomicUsize,
-    all: AtomicUsize,
-    /// Gets the percentage.
-    say: &'a (dyn Fn(u64) + Sync),
+    done: Mutex<Done>,
+    /// How many pictures there are to make.
+    pictures: AtomicUsize,
+    say: &'a (dyn Fn(&Step) + Sync),
 }
 
-/// The share of the tables in the work, where one picture is 1.
-const TABLE_STEPS: usize = 6;
+/// The shares of the three tables in the work, by how long they take, where one picture is 2.
+const TABLE_SHARES: [usize; 3] = [5, 2, 6];
 
 impl<'a> Tools<'a> {
     fn of(place: &'a Place) -> Self {
-        Self { dir: place.tools.clone(), game: &place.game, exe: &place.exe, done: AtomicUsize::new(0), all: AtomicUsize::new(TABLE_STEPS), say: &bench::step }
+        Self { dir: place.tools.clone(), game: &place.game, exe: &place.exe, done: Mutex::default(), pictures: AtomicUsize::new(0), say: &bench::step }
     }
 
-    fn step(&self, steps: usize) {
-        let done = self.done.fetch_add(steps, Ordering::Relaxed) + steps;
-        (self.say)((done * 100 / self.all.load(Ordering::Relaxed).max(1)).min(100) as u64);
+    /// The next part begins, or `more` was done. The pictures and the tables are made at the same time.
+    fn step(&self, more: impl FnOnce(&mut Done)) {
+        let mut done = self.done.lock().unwrap_or_else(|left| left.into_inner());
+        more(&mut done);
+        let (pictures, lists) = (self.pictures.load(Ordering::Relaxed), TABLE_SHARES.len());
+        let mut text = vec![];
+        if done.pictures < pictures {
+            text.push(format!("Making the pictures: {} of {pictures} done", done.pictures));
+        }
+        if done.lists < lists {
+            text.push(format!("Building the game’s lists of clothes: {} of {lists} done", done.lists));
+        }
+        let all = pictures * 2 + TABLE_SHARES.iter().sum::<usize>();
+        // The last bit is for putting the files in place.
+        let percent = |share: usize| (share * 97 / all).min(97) as u64;
+        (self.say)(&Step { text: if text.is_empty() { "Checking the new files…".into() } else { text.join(" · ") }, percent: percent(done.share), until: percent(done.share + 5) });
+    }
+
+    /// One of the parts at the end.
+    fn last(&self, text: &str) {
+        (self.say)(&Step { text: text.into(), percent: 97, until: 99 });
     }
 
     fn run(&self, work: &Path, args: &[&std::ffi::OsStr]) -> Result<Vec<u8>> {
@@ -705,7 +741,7 @@ impl<'a> Tools<'a> {
             ensure!(chunk.start == data.len() && chunk.size == part.len(), "Unexpected picture data");
             data.extend_from_slice(&part);
         }
-        self.step(1);
+        self.step(|done| { done.pictures += 1; done.share += 2 });
         dgtex(pool, key, &chunks.iter().map(|c| c.size).collect::<Vec<_>>(), &data)
     }
 
@@ -715,40 +751,44 @@ impl<'a> Tools<'a> {
         Ok(text)
     }
 
-    /// The three tables with these entries added, in the order of `names`.
+    /// The three tables with these entries added, in the order of `names`. Each is made in a folder of its own below
+    /// `work`, all at the same time.
     fn tables(&self, work: &Path, names: &[(String, String)], entries: &[Entry]) -> Result<Vec<Vec<u8>>> {
-        let mut zip = zip::ZipArchive::new(fs::File::open(self.dir.join("tables.zip"))?)?;
-        ensure!(names.len() == 3, "Unexpected catalog");
-        let texts = names.iter().map(|(name, _)| Self::table(&mut zip, name)).collect::<Result<Vec<_>>>()?;
+        ensure!(names.len() == TABLE_SHARES.len(), "Unexpected catalog");
+        self.step(|_| ());
         let edits = [edit_prints, edit_tile, edit_record];
-        for ((name, _), (text, edit)) in names.iter().zip(texts.iter().zip(edits)) {
-            let mut table = Table::new(text);
-            for entry in entries {
-                edit(&mut table, entry)?;
-            }
-            let path = work.join("mod/own.rpf").join(format!("{name}.xml"));
-            fs::create_dir_all(path.parent().context("Missing folder")?)?;
-            fs::write(path, table.finish()?)?;
-        }
-        self.step(1);
-        // An archive with only these three stands in for the game's, which have gigabytes of other files.
+        std::thread::scope(|scope| {
+            let running: Vec<_> = names.iter().zip(edits).zip(TABLE_SHARES).enumerate().map(|(i, (((name, _), edit), share))| scope.spawn(move || {
+                let table = self.one_table(&work.join(i.to_string()), name, |table| entries.iter().try_for_each(|entry| edit(table, entry)))
+                    .with_context(|| format!("The list {name} could not be made"))?;
+                self.step(|done| { done.lists += 1; done.share += share });
+                Ok(table)
+            })).collect();
+            running.into_iter().map(|one| one.join().expect("table")).collect()
+        })
+    }
+
+    fn one_table(&self, work: &Path, name: &str, edit: impl FnOnce(&mut Table) -> Result<()>) -> Result<Vec<u8>> {
+        let text = Self::table(&mut zip::ZipArchive::new(fs::File::open(self.dir.join("tables.zip"))?)?, name)?;
+        let mut table = Table::new(&text);
+        edit(&mut table)?;
+        let path = work.join("mod/own.rpf").join(format!("{name}.xml"));
+        fs::create_dir_all(path.parent().context("Missing folder")?)?;
+        fs::write(path, table.finish()?)?;
+        // An archive with only the three tables stands in for the game's, which have gigabytes of other files.
         fs::create_dir_all(work.join("game"))?;
         fs::copy(self.dir.join("tables.rpf"), work.join("game/own.rpf"))?;
         self.run(work, &["mod".as_ref(), "pack".as_ref(), "game".as_ref(), "mod".as_ref(), "-o".as_ref(), "out".as_ref()])?;
-        self.step(2);
-        names.iter().map(|(name, _)| {
-            let table = self.run(work, &["cat".as_ref(), format!("out/own.rpf/{name}").as_ref()])?;
-            ensure!(table.len() > 1_000_000, "ViceRPF made an incomplete table");
-            self.step(1);
-            Ok(table)
-        }).collect()
+        let table = self.run(work, &["cat".as_ref(), format!("out/own.rpf/{name}").as_ref()])?;
+        ensure!(table.len() > 1_000_000, "ViceRPF made an incomplete table");
+        Ok(table)
     }
 }
 
 /// Whether this ViceRPF makes what the pieces need: the three tables of the game again from their text, bit by
 /// bit, and a texture. Nothing outside a folder of its own is changed. Vice Clothes updates ViceRPF with it.
 #[allow(dead_code)]
-pub fn try_out(place: &Place, program: &[u8], say: &(dyn Fn(u64) + Sync)) -> Result<()> {
+pub fn try_out(place: &Place, program: &[u8], say: &(dyn Fn(&Step) + Sync)) -> Result<()> {
     let tools = place.tools.as_path();
     let work = tempfile::Builder::new().prefix(WORK).tempdir()?;
     let dir = work.path().join("tools");
@@ -758,9 +798,9 @@ pub fn try_out(place: &Place, program: &[u8], say: &(dyn Fn(u64) + Sync)) -> Res
         fs::copy(tools.join(file), dir.join(file))?;
     }
     let catalog: Catalog = serde_json::from_slice(&fs::read(tools.join("catalog.json"))?)?;
-    let new = Tools { dir, all: AtomicUsize::new(TABLE_STEPS + 1), say, ..Tools::of(place) };
+    let new = Tools { dir, pictures: AtomicUsize::new(1), say, ..Tools::of(place) };
     for ((name, _), made) in catalog.tables.iter().zip(new.tables(work.path(), &catalog.tables, &[])?) {
-        ensure!(made == new.run(work.path(), &["cat".as_ref(), format!("game/own.rpf/{name}").as_ref()])?, "It makes another {name}.");
+        ensure!(made == new.run(&work.path().join("0"), &["cat".as_ref(), format!("game/own.rpf/{name}").as_ref()])?, "It makes another {name}.");
     }
     let picture = clear_png()?;
     let pool = catalog.pools.first().context("Unexpected catalog")?;
@@ -985,7 +1025,7 @@ fn make(root: &Path, tools: &Tools, catalog: &Catalog, pieces: &[Piece], picture
         }
     }
 
-    tools.all.fetch_add(jobs.len(), Ordering::Relaxed);
+    tools.pictures.fetch_add(jobs.len(), Ordering::Relaxed);
     let (made, tables) = std::thread::scope(|scope| {
         let tables = scope.spawn(|| tools.tables(work, &catalog.tables, &entries));
         let mut made = vec![];
@@ -1170,6 +1210,7 @@ fn apply(place: &Place, pieces: &[Piece], pictures: &BTreeMap<String, Picture>, 
     }
     folder.extend(made);
     folder.insert(OWNED.to_owned(), serde_json::to_vec_pretty(&owned)?);
+    tools.last("Putting the files in place…");
     commit(root, folder, gone)
 }
 
@@ -1202,8 +1243,10 @@ fn pack_here(root: &Path) -> Result<Option<Pack>> {
 
 /// Adds what a folder with VISE still needs for the pieces.
 fn prepare(place: &Place, folder: &mut BTreeMap<String, Vec<u8>>) -> Result<()> {
-    if !place.root.join("plugins").join(PLUGIN).is_file() {
-        folder.insert(format!("plugins/{PLUGIN}"), fs::read(place.tools.join(PLUGIN))?);
+    // An older one would miss what this program learned since, such as finding its places after an update of the game.
+    let plugin = fs::read(place.tools.join(PLUGIN))?;
+    if files::read(&place.root.join("plugins").join(PLUGIN), 16 << 20)?.is_none_or(|here| here != plugin) {
+        folder.insert(format!("plugins/{PLUGIN}"), plugin);
     }
     ensure!(!place.stores.is_empty(), bench::NO_GAME);
     let link = place.root.join("game").join(&place.stores);
@@ -1293,18 +1336,33 @@ fn save(place: &Place, mut piece: Piece, design: String) -> Result<Piece> {
     Ok(piece)
 }
 
-fn remove(place: &Place, id: &str) -> Result<()> {
-    check_id(id)?;
+fn remove(place: &Place, ids: &[String]) -> Result<()> {
     let root = place.root.as_path();
     let _lock = hold(root)?;
     let mut pieces = read_pieces(root)?;
-    let count = pieces.len();
-    pieces.retain(|p| p.id != id);
-    ensure!(pieces.len() + 1 == count, "This piece is not here any more.");
-    let gone = ["piece.json", "design.json"].iter().map(|f| format!("{HOME}/{id}/{f}")).collect();
+    for id in ids {
+        check_id(id)?;
+        ensure!(pieces.iter().any(|p| &p.id == id), "This piece is not here any more.");
+    }
+    pieces.retain(|p| !ids.contains(&p.id));
+    let gone = ids.iter().flat_map(|id| ["piece.json", "design.json"].map(|f| format!("{HOME}/{id}/{f}"))).collect();
     apply(place, &pieces, &BTreeMap::new(), BTreeMap::new(), gone)?;
-    let _ = fs::remove_dir(root.join(HOME).join(id)); // Only if nothing else is in it.
+    for id in ids {
+        let _ = fs::remove_dir(root.join(HOME).join(id)); // Only if nothing else is in it.
+    }
     Ok(())
+}
+
+/// Puts pieces of the library in the folder. The library keeps them, too.
+fn enable(library: &Place, place: &Place, ids: &[String]) -> Result<Vec<Piece>> {
+    bring(place, packets(&library.root, ids)?, true)
+}
+
+/// Takes pieces out of the folder. The library has them as they were there.
+fn put_away(library: &Place, place: &Place, ids: &[String]) -> Result<()> {
+    // First there, then gone here. If the second fails, they are in both, and nothing is lost.
+    bring(library, packets(&place.root, ids)?, true)?;
+    remove(place, ids)
 }
 
 /// The first version that keeps added items for the next start.
@@ -1377,6 +1435,7 @@ fn list(place: &Place, with_catalog: bool) -> Result<Clothes> {
         problem,
         note,
         shelf: place.shelf,
+        from: sources(place)?,
         pieces: read_pieces(root)?,
         catalog: if with_catalog && ready { Some(serde_json::from_slice(&fs::read(tools.join("catalog.json"))?)?) } else { None },
     })
@@ -1394,8 +1453,10 @@ fn pictures(place: &Place, names: &[String]) -> Result<Vec<Option<String>>> {
 
 // ---- pieces as files ----
 
-/// A piece out of a file, with its design and the pictures that are in there.
+/// A piece out of a file or folder, with its design and the pictures that are in there.
 struct Packet {
+    /// The name of the file.
+    from: Option<String>,
     piece: Piece,
     design: Option<String>,
     pictures: BTreeMap<String, Picture>,
@@ -1438,10 +1499,7 @@ fn finished(place: &Place, pieces: &[Piece]) -> Result<BTreeMap<String, Vec<u8>>
     for piece in pieces {
         check(piece, &catalog).with_context(|| piece.name.clone())?;
         for name in names(piece) {
-            let file = picture_file(&place.root, name).with_context(|| format!("A picture of {} is missing: {name}", piece.name))?;
-            let bytes = fs::read(&file)?;
-            let picture = if file.extension().is_some_and(|e| e == "dgtex") { Picture::packed(&bytes)? } else { Picture::Png(bytes) };
-            pictures.insert(name.clone(), picture);
+            pictures.insert(name.clone(), picture(&place.root, piece, name)?);
         }
     }
     let work = tempfile::Builder::new().prefix(WORK).tempdir()?;
@@ -1460,7 +1518,10 @@ fn export(place: &Place, ids: &[String], to: &Path) -> Result<()> {
     ensure!(!pieces.is_empty(), "There is nothing to export.");
     let pack = if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("asi")) {
         ensure!(!to.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PLUGIN)), "{PLUGIN} is the name of the plugin itself. Choose another one.");
-        Some((pack_program(place)?, finished(place, &pieces)?))
+        let program = pack_program(place)?;
+        let made = finished(place, &pieces)?;
+        bench::step(&Step { text: "Writing the file…".into(), percent: 97, until: 99 });
+        Some((program, made))
     } else {
         None
     };
@@ -1527,6 +1588,8 @@ fn unpack(from: &Path) -> Result<Vec<Packet>> {
     ensure!(contents.format == FORMAT, NOT_OURS);
     ensure!(contents.version == 1, "This file is from a newer version of Vice Clothes.");
     ensure!((1..=MAX_ITEMS).contains(&contents.pieces.len()), NOT_OURS);
+    let source = from.file_stem().unwrap_or_default().to_string_lossy();
+    let source = source.strip_prefix("Clothes - ").unwrap_or(&source).to_owned();
     contents.pieces.iter().map(|id| {
         check_id(id)?;
         let piece = read(&format!("{id}/piece.json"), 1 << 20)?.context("This file is not complete.")?;
@@ -1550,8 +1613,34 @@ fn unpack(from: &Path) -> Result<Vec<Packet>> {
             };
             pictures.insert(name.clone(), picture);
         }
-        Ok(Packet { piece, design, pictures })
+        Ok(Packet { from: Some(source.clone()), piece, design, pictures })
     }).collect()
+}
+
+/// These pieces of a folder, as if they came out of a file.
+fn packets(root: &Path, ids: &[String]) -> Result<Vec<Packet>> {
+    let all = read_pieces(root)?;
+    ids.iter().map(|id| {
+        let piece = all.iter().find(|p| &p.id == id).cloned().context("This piece is not here any more.")?;
+        let design = files::read(&root.join(HOME).join(id).join("design.json"), DESIGN)?.map(String::from_utf8).transpose()?;
+        let pictures = names(&piece).map(|name| Ok((name.clone(), picture(root, &piece, name)?))).collect::<Result<_>>()?;
+        Ok(Packet { from: None, piece, design, pictures })
+    }).collect()
+}
+
+fn picture(root: &Path, piece: &Piece, name: &str) -> Result<Picture> {
+    let file = picture_file(root, name).with_context(|| format!("A picture of {} is missing: {name}", piece.name))?;
+    let bytes = fs::read(&file)?;
+    if file.extension().is_some_and(|e| e == "dgtex") { Picture::packed(&bytes) } else { Ok(Picture::Png(bytes)) }
+}
+
+/// The library's note of the file that each piece came with.
+const FROM: &str = "from.json";
+
+fn sources(place: &Place) -> Result<BTreeMap<String, String>> {
+    let note = if place.library { files::read(&place.root.join(FROM), 1 << 20)? } else { None };
+    // Without it the pieces are only not in groups.
+    Ok(note.and_then(|note| serde_json::from_slice(&note).ok()).unwrap_or_default())
 }
 
 /// The page draws what is in a design, so its pictures have to be pictures.
@@ -1579,6 +1668,20 @@ fn template(to: &Path, picture: &str) -> Result<()> {
     fs::write(to, bytes).with_context(|| format!("{} could not be written", to.display()))
 }
 
+fn dropped(from: &Path) -> Result<String> {
+    let bytes = files::read(from, 64 << 20)?.context("This picture is gone")?;
+    let kind = match bytes.as_slice() {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xff, 0xd8, 0xff, ..] => "jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        [b'B', b'M', ..] => "bmp",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', ..] => "avif",
+        _ => anyhow::bail!("This picture could not be read. Use a PNG, JPG or WebP file."),
+    };
+    Ok(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
+}
+
 fn look(place: &Place, from: &[PathBuf]) -> Result<Vec<Found>> {
     let here = read_pieces(&place.root)?;
     let mut found = vec![];
@@ -1593,18 +1696,23 @@ fn look(place: &Place, from: &[PathBuf]) -> Result<Vec<Found>> {
 ///
 /// A piece keeps its number where it can, so someone who wears it in a save still wears it.
 fn import(place: &Place, from: &[PathBuf], replace: bool) -> Result<Vec<Piece>> {
-    let root = place.root.as_path();
     let mut packets = vec![];
     for from in from {
         packets.extend(unpack(from).with_context(|| from.file_name().unwrap_or_default().to_string_lossy().into_owned())?);
     }
+    bring(place, packets, replace)
+}
+
+fn bring(place: &Place, packets: Vec<Packet>, replace: bool) -> Result<Vec<Piece>> {
+    let root = place.root.as_path();
     let _lock = hold(root)?;
     let mut pieces = read_pieces(root)?;
+    let mut sources = sources(place)?;
     let mut pictures: BTreeMap<String, Picture> = BTreeMap::new();
     let mut folder = BTreeMap::new();
     let mut gone = vec![];
     let mut came: Vec<Piece> = vec![];
-    for Packet { mut piece, design, pictures: own } in packets {
+    for Packet { from, mut piece, design, pictures: own } in packets {
         // Two pieces may have different pictures of one name.
         let mut other = BTreeMap::new();
         for (name, picture) in own {
@@ -1655,10 +1763,17 @@ fn import(place: &Place, from: &[PathBuf], replace: bool) -> Result<Vec<Piece>> 
             Some(at) => pieces[at] = piece.clone(),
             None => pieces.push(piece.clone()),
         }
+        if let Some(from) = from {
+            sources.insert(piece.id.clone(), from);
+        }
         came.retain(|p| p.id != piece.id);
         came.push(piece);
     }
     gone.retain(|file| !folder.contains_key(file));
+    if place.library {
+        sources.retain(|id, _| pieces.iter().any(|p| &p.id == id));
+        folder.insert(FROM.to_owned(), serde_json::to_vec_pretty(&sources)?);
+    }
     apply(place, &pieces, &pictures, folder, gone)?;
     Ok(came)
 }
@@ -1698,9 +1813,18 @@ pub async fn clothes_save(changes: State<'_, Changes>, config: Folder, piece: Pi
 }
 
 #[tauri::command]
-pub async fn clothes_remove(changes: State<'_, Changes>, config: Folder, id: String) -> Answer<()> {
+pub async fn clothes_remove(changes: State<'_, Changes>, config: Folder, ids: Vec<String>) -> Answer<()> {
     changes.make(move || {
-        remove(&bench::place(&config)?, &id)
+        remove(&bench::place(&config)?, &ids)
+    }).await
+}
+
+/// From the library to the folder, or `back`.
+#[tauri::command]
+pub async fn clothes_move(changes: State<'_, Changes>, config: Folder, ids: Vec<String>, back: bool) -> Answer<()> {
+    changes.make(move || {
+        let (library, place) = (bench::place(&Folder { library: true, ..config.clone() })?, bench::place(&Folder { library: false, ..config })?);
+        if back { put_away(&library, &place, &ids) } else { enable(&library, &place, &ids).map(drop) }
     }).await
 }
 
@@ -1713,6 +1837,12 @@ pub async fn clothes_export(config: Folder, ids: Vec<String>, to: PathBuf) -> An
 #[tauri::command]
 pub async fn clothes_template(to: PathBuf, picture: String) -> Answer<()> {
     aside(move || template(&to, &picture)).await
+}
+
+/// A picture that was dropped on the window.
+#[tauri::command]
+pub async fn clothes_dropped(from: PathBuf) -> Answer<String> {
+    aside(move || dropped(&from)).await
 }
 
 /// What is in these files.

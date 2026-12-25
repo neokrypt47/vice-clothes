@@ -491,7 +491,7 @@ export function drawSheet(shirt: Shirt, pattern: Pattern, picture: ImageBitmap |
 }
 
 /** Pixels for a meter, so that it fits however it is turned. */
-const scaleOf = (shirt: Shirt, width: number, height: number) => 0.94 * Math.min(width / (2 * shirt.reach), height / shirt.tall)
+export const scaleOf = (shirt: Shirt, width: number, height: number) => 0.94 * Math.min(width / (2 * shirt.reach), height / shirt.tall)
 
 /** How many pixels wide a picture is on a garment that is drawn this large. */
 export function printSide(shirt: Shirt, at: number[], width: number, height: number): number {

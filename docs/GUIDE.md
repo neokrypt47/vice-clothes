@@ -3,7 +3,9 @@
 - [First start](#first-start)
 - [Target: where your clothes go](#target-where-your-clothes-go)
 - [Tools](#tools)
+- [Your clothes and the library](#your-clothes-and-the-library)
 - [Make a piece](#make-a-piece)
+- [The design](#the-design)
 - [Blanks and patterns](#blanks-and-patterns)
 - [Paint a garment in another program](#paint-a-garment-in-another-program)
 - [Name, price and stores](#name-price-and-stores)
@@ -41,7 +43,7 @@ the usual folders by itself. If yours is not in the list, take **Choose another 
 
 ![Which folder is the target](screenshots/target.png)
 
-**Only in this program** keeps your clothes here and changes no game. Use it to make clothes for exporting. If the program does not
+**None** changes no game: your clothes are only in this program, and you export them. If the program does not
 know where the game is, it shows **Choose the game's folder**.
 
 ## Tools
@@ -56,24 +58,84 @@ know where the game is, it shows **Choose the game's folder**.
 **Tools** opens by itself when something is missing or too old. Both come from their official GitHub pages, and the download is
 checked. **Back to …** undoes the last update.
 
+## Your clothes and the library
+
+![The library](screenshots/library.png)
+
+| Page | What is on it |
+| --- | --- |
+| **Your clothes** | The pieces that the game of your target has the next time you play |
+| **Library** | Every outfit you have, without any game showing it |
+
+- **Add files** in the library takes `.asi` and `.clothing` files, also from others. You can drop them on the window, too. Pieces from one
+  file stay together under its name, and **Put all in the game** takes the whole set.
+- **Put in the game** copies a piece to your clothes. It is marked **In the game** then. **Take out** removes it from the game again, and it
+  stays in the library.
+- **To library** on a piece in your clothes takes it out of the game and keeps it.
+- **Keep in library**, when a new piece is ready, saves it without putting it in the game.
+
+The library is the same for all targets.
+
 ## Make a piece
 
 1. Choose **New piece**.
 2. Pick a garment. Choose a type from the list, or write a part of its name in the search. The first of each type is a
    [blank](#blanks-and-patterns) with nothing on it. The others have prints of the game that you replace. Then pick a color.
-3. Choose **Add picture**, or paste one with Ctrl+V. PNG, JPEG, WebP, GIF, BMP and AVIF work. PNG with a clear background is best.
-4. Drag the picture to move it and its corners to size it, or use the arrow keys and the sliders. **Turn** rotates it.
-   **Remove background** takes away a background of one color.
-5. **Add text** has fonts, a color and an outline.
-6. Watch the preview. Drag it to turn it, and switch between **Men** and **Women**.
+3. In the step **Garment** below, a blank can have a [pattern or color](#blanks-and-patterns) of its own.
+4. Put your [design](#the-design) on it in the step **Design**.
+5. Set its [name, price and stores](#name-price-and-stores) in the step **In the shop**.
+6. Choose **Put in the game**, or **Keep in library**. The line on the left of the buttons says what is still missing, and takes you there.
 
-The faint picture behind yours is the game's print. What you put in its place is there on the garment. **Size on the garment**
-makes the whole print larger or smaller.
+Drag the preview to turn it, and switch between **Men** and **Women**.
 
+## The design
+
+![A crest made from layers](screenshots/design.png)
+
+A design is made of layers, as in an emblem editor. Add as many as you like, and change each one at any time.
+
+- **Shapes:** over a hundred, from squares, stars and shields to arrows, badges and symbols, with a search.
+- **Letters:** letters and numbers one by one, or a whole text with **Add text**, in many fonts. **Spacing** and **Bend** set them wider or in an arc.
+- **Textures:** stripes, camouflage, carbon, knit and more. They fill what is selected.
+- **Add picture:** PNG, JPEG, WebP, GIF, BMP and AVIF. You can paste one with Ctrl+V, or drop a file on the window. **Remove
+  background** takes away a background of one color. About 1000 × 1000 pixels look best.
+
+**Color** is plain, a fade, a glow or a texture. Each layer can have an outline and be see-through, and **Cut out what is below** uses it as a
+hole in the layers under it.
+
+### Layers
+
+Drag a row to put it above or below others. The eye hides a layer, the lock keeps it from being moved. Select several with Shift, or drag a
+frame around them, and **Group** keeps them together.
+
+| Key | What it does |
+| --- | --- |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+C, Ctrl+V, Ctrl+D | Copy, paste, duplicate |
+| Ctrl+A, Ctrl+G | Select all, group |
+| Arrow keys, with Shift | Move a little, a little more |
+| [ and ] | One layer down, up |
+| Delete, Esc | Remove, select nothing |
+| Ctrl and the mouse wheel | Zoom |
+| Shift while dragging | Straight, or turned in steps of 15° |
+| Alt while dragging | Do not snap |
+
+### Where it goes on the garment
+
+The program measures each garment, so sizes and distances are in centimeters on the cloth.
+
+- **Places** such as **Chest**, **Left chest**, **Name**, **Number**, **Thigh** or **Down the sleeve** put the selection there in a fitting size. Every garment has
+  its own. Left and right are those of the person who wears it.
+- The dashed line is the middle of the garment. With **Snap** on, layers hold at it, at the edges of the cloth and at each other.
+- The buttons for left, middle, right, top and bottom use the cloth, the whole print, or what is selected.
+- **Mirror to the other side** makes a copy with the same distance from the middle. **Copy to…** puts it on another part, for example from one
+  sleeve to the other.
+- Some garments pull their print in one direction. What you add is made higher or lower for that, so that a circle stays round.
+
+On the game's own garments, the faint picture behind your design is the game's print. What you put in its place is there on the garment. **Size
+on the garment** makes the whole print larger or smaller.
 Some garments have more than one print. For each you can choose **Your print**, **The game's print** or **No print**. If men and women should
-have different prints, tick the box below the print.
-
-A print looks best with a picture of about 1000 × 1000 pixels.
+have different prints, tick **Men and women have different prints**.
 
 ## Blanks and patterns
 
@@ -90,13 +152,13 @@ two or three. **White** and **Black** are the color of the lining and the small 
   body meet. Only what the garment has is there to choose.
 - **My own picture** repeats over the garment. Use a picture whose edges fit together.
 
-Below the pattern you put pictures and text on each place: on a T-shirt the **Front**, **Back**, **Right sleeve** and **Left sleeve**, on trousers
+In the step **Design** you put shapes, text and pictures on each place: on a T-shirt the **Front**, **Back**, **Right sleeve** and **Left sleeve**, on trousers
 each leg, on a cap the **Front**, **Sides** and **Brim**. Left and right are those of the person who wears it.
 
 On shoes and on the sides of a cap, the left and the right one share one print. The other side shows it mirrored, so words are only right
 on one of them. The program says so where it is the case.
 
-If you choose another blank, your pattern stays, and so do the pictures whose place both have.
+If you choose another blank, your pattern stays, and so do the designs whose place both have.
 
 ![A number on the back](screenshots/text.png)
 
@@ -106,12 +168,12 @@ If you choose another blank, your pattern stays, and so do the pictures whose pl
 
 Every blank can be saved laid flat, painted in any program that opens pictures, and loaded again.
 
-1. Choose a blank. If you want a pattern to paint on, set it first: the template has it. Pictures and text stay in the editor and are not in it.
+1. Choose a blank. If you want a pattern to paint on, set it first: the template has it. Your design stays in the editor and is not in it.
 2. Under **Paint it yourself**, choose **Save template**. You get a square PNG with 2048 pixels on each side.
 3. Paint it. Each piece has a line around it and a name beside it, and the arrow points to the top of the piece. You can paint over the
    lines and names: only what is on the cloth is used.
 4. Save it as PNG, JPG or WebP. Keep it square, and do not crop, move or turn anything.
-5. Choose **Load painted template**. The preview shows it at once, and pictures and text go on top.
+5. Choose **Load painted template**. The preview shows it at once, and your design goes on top.
 
 **Inside and where nothing is painted** is the color of the lining and of everything that you left transparent.
 
@@ -129,14 +191,14 @@ have 1024 pixels on each side, so very fine lines get softer.
 The **category** is the shelf in the shop. Normally every store with this category sells your piece. With **Only the stores I
 choose** you decide. The names are those of the stores in your game.
 
-Choose **Make it**. This takes up to a minute. The piece is in the shops the next time you play.
+Choose **Put in the game**. This takes up to a minute, and the line below the bar says what is done now. The piece is in the shops the next time you play.
 
 ## Change or remove a piece
 
 **Edit** opens a piece again with everything you did. It stays the same item, so a piece you bought stays bought.
 
 **Remove** takes it out of the shops and the wardrobe and deletes its design. Before that, put on something else in the game and save. If
-you may want it again, export it as a `.clothing` file first.
+you may want it again, choose **To library** instead.
 
 ## Export and import
 
@@ -149,7 +211,7 @@ you may want it again, export it as a `.clothing` file first.
 | `.asi` | Playing, without this program | Put it in the `plugins` folder your game runs with. In LarpMoreBetter it is `bin\plugins` |
 | `.clothing` | Changing the pieces, a backup, another PC | **Import** it in Vice Clothes |
 
-**Import** takes both kinds. If a piece is there already, you choose: replace it, or keep both.
+**Import** takes both kinds and puts them in the game of your target. In the library, **Add files** only keeps them. If a piece is there already, you choose: replace it, or keep both.
 
 For an `.asi` with clothes:
 
@@ -189,7 +251,7 @@ another PC. Put it beside `Vice Clothes.exe` as it is, and start the program. Th
 ## Where everything is, and how to remove it
 
 The program is one file and installs nothing. Its data is in `%LOCALAPPDATA%\Vice Clothes`: settings, ViceRPF, what was read from the
-game, the clothes of **Only in this program**, and what a tool update replaced.
+game, the library, the clothes without a target, and what a tool update replaced.
 
 In the folder of the target (`bin` in LarpMoreBetter) your clothes are:
 

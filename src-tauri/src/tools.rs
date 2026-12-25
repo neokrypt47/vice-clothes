@@ -145,11 +145,11 @@ fn beside(dir: &Path, id: Id, than: Option<&str>) -> Option<(String, std::path::
 /// The newest package from GitHub, else one beside this program that is newer than what is there.
 fn package(id: Id, have: Option<&str>, share: u64) -> Result<(String, Files)> {
     let name = id.name();
-    show(Some(&format!("Looking for the newest {name}…")), None);
+    show(&format!("Looking for the newest {name}…"), None, None);
     let online = || {
         let release = latest(id)?;
         let text = format!("Downloading {name} {}…", release.version);
-        let bytes = download(id, &release, &|percent| show(Some(&text), Some(percent * share / 100)))?;
+        let bytes = download(id, &release, &|percent| show(&text, Some(percent * share / 100), None))?;
         Ok((release.version, bytes))
     };
     let (version, bytes) = online().or_else(|error: anyhow::Error| {
@@ -159,7 +159,7 @@ fn package(id: Id, have: Option<&str>, share: u64) -> Result<(String, Files)> {
             return Err(if offline { anyhow!("{error} Without internet, put {}.zip beside this program and start it again.", id.package("…")) } else { error });
         };
         ensure!(fs::metadata(&path)?.len() <= LIMIT, "This file is too large: {}", path.display());
-        show(Some(&format!("Reading {name} {version} beside this program…")), Some(share));
+        show(&format!("Reading {name} {version} beside this program…"), Some(share), None);
         Ok((version, fs::read(path)?))
     })?;
     let files = unpack(&bytes, &id.package(&version))?;
@@ -492,10 +492,10 @@ pub fn connect(app: &AppHandle) {
     let _ = WINDOW.set(app.clone());
 }
 
-/// `text` None: it is still the same step. `percent` None: nobody knows how long this takes.
-pub fn show(text: Option<&str>, percent: Option<u64>) {
+/// `percent` None: nobody knows how long this takes. `until`: how far it can get before the next step.
+pub fn show(text: &str, percent: Option<u64>, until: Option<u64>) {
     if let Some(app) = WINDOW.get() {
-        let _ = app.emit("step", json!({"text": text, "percent": percent}));
+        let _ = app.emit("step", json!({"text": text, "percent": percent, "until": until}));
     }
 }
 
@@ -503,7 +503,8 @@ pub fn show(text: Option<&str>, percent: Option<u64>) {
 fn read_game(place: &clothes::Place, program: &Path, from: u64, to: u64) -> Result<bool> {
     if catalog::current(&place.tools, &place.game) { return Ok(false) }
     catalog::make(&place.tools, program, &place.game, &place.exe, &|step| {
-        show(Some(&step.text), step.percent.map(|p| from + p * (to - from) / 100));
+        let part = |p: u64| from + p * (to - from) / 100;
+        show(&step.text, step.percent.map(part), step.percent.map(|p| part((p + 5).min(100))));
     }).context("The game’s clothes could not be read")?;
     Ok(true)
 }
@@ -531,8 +532,11 @@ fn use_vicerpf(data: &Path, place: &clothes::Place, exe: Vec<u8>, version: &str,
     fs::write(work.path().join(VICERPF), &exe)?;
     let from = if read_game(place, &work.path().join(VICERPF), from, 80)? { 80 } else { from };
     let text = format!("Trying out ViceRPF {version}…");
-    show(Some(&text), Some(from));
-    clothes::try_out(place, &exe, &|percent| show(Some(&text), Some(from + percent * (100 - from) / 100))).with_context(|| format!("ViceRPF {version} does not work with this program yet, so nothing was changed"))?;
+    show(&text, Some(from), None);
+    clothes::try_out(place, &exe, &|step| {
+        let part = |p: u64| from + p * (100 - from) / 100;
+        show(&format!("{text} {}", step.text), Some(part(step.percent)), Some(part(step.until)));
+    }).with_context(|| format!("ViceRPF {version} does not work with this program yet, so nothing was changed"))?;
     change(data, Id::Vicerpf, &place.tools, vicerpf_version(&place.tools), Files::from([(VICERPF.to_owned(), exe)]))
 }
 
@@ -550,7 +554,7 @@ fn update(data: &Path, id: Id, config: &Folder) -> Result<()> {
     let (version, mut package) = package(id, have.as_deref(), share)?;
     match id {
         Id::Vise => {
-            show(Some(&format!("Installing VISE {version}…")), Some(share));
+            show(&format!("Installing VISE {version}…"), Some(share), Some(99));
             let _lock = hold(&root)?;
             let new = plan(&root, package, &version, SystemTime::now())?;
             if new.is_empty() { return Ok(()) }
@@ -812,7 +816,7 @@ mod tests {
         let (data, game) = (tempfile::tempdir().unwrap(), var("CLOTHES_GAME"));
         let tools = data.path().join("tools");
         fs::create_dir_all(&tools).unwrap();
-        let place = clothes::Place { root: data.path().to_owned(), exe: crate::places::game_exe(&game).unwrap(), stores: crate::game::textures(&game).unwrap(), game, tools: tools.clone(), shelf: true, prepare: false, vise: "" };
+        let place = clothes::Place { root: data.path().to_owned(), exe: crate::places::game_exe(&game).unwrap(), stores: crate::game::textures(&game).unwrap(), game, tools: tools.clone(), shelf: true, library: false, prepare: false, vise: "" };
         let exe = fs::read(var("CLOTHES_TOOLS").join(VICERPF)).unwrap();
         use_vicerpf(data.path(), &place, exe.clone(), "1", 30).unwrap();
         assert!(catalog::current(&tools, &place.game) && fs::read(tools.join(VICERPF)).unwrap() == exe);
