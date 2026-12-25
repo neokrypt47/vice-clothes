@@ -76,6 +76,12 @@ checked. **Back to …** undoes the last update.
 
 The library is the same for all targets.
 
+### Demo outfits
+
+[Harbor](../../../releases/download/v1.2.0/Harbor.clothing) and [Midnight](../../../releases/download/v1.2.0/Midnight.clothing) are two sets with one
+piece for every blank ([picture](screenshots/demo-outfits.png)). Download one, drop it on the **Library** page, and choose **Put in the game**
+on single pieces or **Put all in the game** for the set. A whole set takes a few minutes and 39 of the 60 places, so only one set fits at a time.
+
 ## Make a piece
 
 1. Choose **New piece**.

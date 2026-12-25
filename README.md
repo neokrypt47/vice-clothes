@@ -63,6 +63,15 @@ The game and its runners are not part of this project, and there is no help here
 
 Everything else is in the [usage guide](docs/GUIDE.md).
 
+## Demo outfits
+
+Two sets to try the program with, 23 pieces each, one for every blank: [Harbor](../../releases/download/v1.2.0/Harbor.clothing), a seaside
+club in navy, cream and coral, and [Midnight](../../releases/download/v1.2.0/Midnight.clothing), neon and checkers on black. Drop a file on the
+**Library** page. Each piece can be opened and changed, so they also show how a design is made.
+[More about the sets](docs/GUIDE.md#demo-outfits)
+
+<img src="docs/screenshots/demo-outfits.png" width="640" alt="All pieces of the two demo sets">
+
 ## Good to know
 
 - **After a game update** your clothes stay off until you open Vice Clothes and save one of them again. If the update changed
