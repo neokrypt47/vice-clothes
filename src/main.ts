@@ -1,0 +1,277 @@
+// The window: on its side the folder, the way around and the tools, and beside it the page from editor.ts.
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { open as pick } from '@tauri-apps/plugin-dialog'
+import { act, connect, forget, leave, mount, now, page, refresh, unsaved } from './editor.ts'
+import { ask, byId, choices, fail, hush, put, safe, say, work, type Folder } from './kit.ts'
+import './look.css'
+
+interface Places { places: Folder[]; root: string; game: string }
+interface Tool {
+  id: 'vise' | 'vicerpf'; name: string; page: string; have: string | null; latest: string | null
+  action: 'Install' | 'Update' | 'Repair' | null; needed: boolean; back: string | null
+}
+interface Tools { tools: Tool[]; failure: string | null }
+/** How far the running work is, in percent where that is known. */
+interface Progress { text: string | null; percent: number | null }
+
+const OTHER = '?'
+let known: Places = { places: [], root: '', game: '' }
+let box: Tools = { tools: [], failure: null }
+/** What runs. Empty: nothing, and everything can be used. */
+let running = 'Starting…'
+let asking = false
+/** Whether the tools are shown. Undefined: while something is missing. */
+let toolsShown: boolean | undefined
+
+const inert = () => running ? ' disabled' : ''
+const toolsOpen = () => toolsShown ?? box.tools.some(tool => tool.needed)
+
+// ---- the side ----
+
+/** How someone knows a folder. `app` and `bin` are only the inner part of one. */
+function folderName(root: string): string {
+  const [last = root, above] = root.split(/[\\/]+/).filter(Boolean).reverse()
+  return above && !above.endsWith(':') && /^(app|bin)$/i.test(last) ? above : last
+}
+
+function folderChoices(): [string, string][] {
+  const names = known.places.map(place => folderName(place.root))
+  return [...known.places.map(({ root }, i): [string, string] => [root, names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : root]),
+    ['', 'Only in this program'], [OTHER, 'Choose another folder…']]
+}
+
+function drawSide(): void {
+  const { pieces, ready, draft, editing } = now()
+  const news = box.tools.some(tool => tool.needed) ? 'needed' : box.tools.some(tool => tool.action) ? 'update' : ''
+  const { root, game } = work.folder
+  byId('side')!.innerHTML = `<p class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M14 6 4 12l4 9 5-3v16h14V18l5 3 4-9-10-6c-1 4-11 4-12 0z"/><path d="M20 13v19"/></svg>Vice<br>Clothes</p>
+    <nav><button type="button" data-do="back"${editing ? '' : ' aria-current="page"'}>Your clothes<span>${pieces || ''}</span></button>
+      <button type="button" data-do="new" id="clothes-new"${editing ? ' aria-current="page"' : ''}${ready ? inert() : ' disabled'}>${draft ? 'Your draft' : 'New piece'}</button></nav>
+    <label for="place">Target</label><select id="place"${inert()}>${choices(folderChoices(), known.root)}</select>
+    <button type="button" class="plain" id="which">Which folder is it?</button>
+    <p id="where" title="${safe(root)}">${safe(root || 'No game shows these pieces. Export them, or choose the folder of your runner.')}</p>
+    ${game ? '' : `<button type="button" id="game"${inert()}>Choose the game’s folder</button>`}
+    <button type="button" id="tools" aria-expanded="${toolsOpen()}" aria-controls="tool-list">Tools${news && `<mark>${news}</mark>`}</button>`
+  drawTools()
+}
+
+const PURPOSE: Record<Tool['id'], string> = {
+  vise: 'Shows the pieces in the game and sells them in the shops. It is in the folder of the target.',
+  vicerpf: 'Makes the game’s files for the pieces. It is part of this program, and works unseen.',
+}
+
+function condition({ have, latest, action }: Tool): string {
+  if (have === null) return latest ? `Not there. The newest is ${latest}` : 'Not there'
+  const version = have ? `Version ${have}` : 'Unknown version'
+  switch (action) {
+    case 'Repair': return `${version}, but files are missing`
+    case 'Update': return latest ? `${version}. The newest is ${latest}` : `${version} is too old`
+    default: return latest ? `${version}, the newest` : version
+  }
+}
+
+function drawTools(): void {
+  const host = byId('tool-list')!
+  host.hidden = !toolsOpen()
+  host.innerHTML = host.hidden ? '' : `<h2>Tools</h2><dl>${box.tools.map(tool => `<div><dt>${safe(tool.name)}</dt>
+      <dd><b${tool.needed ? ' class="bad"' : ''}>${safe(condition(tool))}</b><br>${PURPOSE[tool.id]} From ${safe(tool.page)}.</dd>
+      <dd class="row">${tool.back === null ? '' : `<button type="button" id="back-${tool.id}" data-back="${tool.id}"${inert()}>${tool.back ? `Back to ${safe(tool.back)}` : 'Undo'}</button>`}
+        ${tool.action ? `<button type="button" class="go" id="get-${tool.id}" data-get="${tool.id}"${inert()}>${tool.action === 'Repair' ? 'Repair' : safe(`${tool.action} ${tool.latest ?? ''}`.trim())}</button>` : ''}</dd></div>`).join('')}</dl>
+    <p class="row"><span class="grow">${asking ? 'Asking GitHub for newer versions…' : safe(box.failure)}</span>${asking ? '' : `<button type="button" id="look"${inert()}>Look for updates</button>`}</p>`
+}
+
+/** The tape gets longer. Without a number it only shows that something goes on. */
+function drawProgress({ text, percent }: Progress): void {
+  const host = byId('progress')!
+  host.hidden = !running
+  if (host.hidden) return
+  if (text) byId('progress-text')!.textContent = text
+  const bar = host.querySelector('progress')!
+  if (percent === null) bar.removeAttribute('value')
+  else bar.value = percent
+  host.querySelector('output')!.textContent = percent === null ? '' : `${percent}%`
+}
+
+// ---- the page ----
+
+function drawPage(): void {
+  const focused = document.activeElement?.id
+  byId('page')!.innerHTML = page(running)
+  drawSide()
+  mount()
+  const again = focused && document.activeElement === document.body ? byId(focused) : null
+  again?.focus({ preventScroll: true })
+}
+
+/** One thing at a time. Whatever it changed is read again after it. */
+async function run(what: () => Promise<unknown>, text: string): Promise<void> {
+  if (running) return
+  running = text
+  drawProgress({ text, percent: null })
+  drawPage()
+  await what().catch(fail)
+  running = ''
+  drawProgress({ text: null, percent: null })
+  await refresh()
+  drawPage()
+  await lookAtTools(false).catch(fail)
+}
+
+function use(places: Places): void {
+  known = places
+  work.folder = places.places.find(({ root }) => root === places.root) ?? { root: '', game: places.game }
+}
+
+/** Reads the clothes of the game, if that was not done yet or it is another version now. */
+async function readGame(): Promise<void> {
+  running = 'Looking at the game…'
+  drawProgress({ text: running, percent: null })
+  drawPage()
+  if (await invoke<boolean>('prepare', { config: work.folder })) forget()
+}
+
+/** Opens a folder. What is on the page is still that of the one before until the end, so all of it is locked. */
+async function openFolder(places: () => Promise<Places>): Promise<void> {
+  running ||= 'Opening the folder…'
+  toolsShown = false
+  drawProgress({ text: running, percent: null })
+  drawPage()
+  try {
+    use(await places())
+    box = { tools: [], failure: null }
+    await readGame().catch(fail)
+    await refresh()
+  } finally {
+    running = ''
+    toolsShown = undefined
+    drawProgress({ text: null, percent: null })
+  }
+  drawPage()
+  await lookAtTools(true)
+}
+
+/** What the program knows, and how someone recognizes its folder. */
+const RUNNERS = [
+  ['LarpMoreBetter', 'The folder with <code>lmb.toml</code> and the folder <code>bin</code> in it. Its name is like LarpMoreBetter-0.8.0.'],
+  ['VODKA', 'The folder with <code>vodka.exe</code> in it.'],
+]
+
+/** Explains the target, and lets someone choose one. Null: they did not. */
+async function askFolder(): Promise<string | null> {
+  const { answer } = await put(`<h2 id="question">Which folder is the target?</h2>
+    <p>The folder of your runner, the program your game runs with. Your pieces go in there, and the shops of that game sell them.</p>
+    <h3>Runners that work</h3><dl class="runners">${RUNNERS.map(([name, folder]) => `<dt>${name}</dt><dd>${folder}</dd>`).join('')}</dl>
+    <p>A folder around it is fine, too. The program finds the runner in there.</p>
+    <p><b>Not the folder of the game</b>, the one with many <code>.rpf</code> files. If that is needed, there is a button for it on the left.</p>
+    <p>The runner needs VISE 0.9.10 or newer. If it is missing, <b>Tools</b> installs it.</p>
+    <p class="tip">Only want to make files for others? Take “Only in this program” from the list, and export your pieces.</p>
+    <footer><button value="">Close</button><button value="yes" class="go"${running ? ' disabled' : ' autofocus'}>Choose a folder…</button></footer>`)
+  return answer ? await pick({ title: 'Choose the folder of your runner', directory: true }) : null
+}
+
+async function chooseTarget(root: string): Promise<void> {
+  const next = root === OTHER ? await askFolder() : root
+  if (next === null || running || next === known.root || !await leave()) return drawSide()
+  hush()
+  await openFolder(() => invoke<Places>('set_place', { root: next }))
+}
+
+async function chooseGame(): Promise<void> {
+  const game = await pick({ title: 'Choose the folder of the game: the one with its program and many .rpf files', directory: true })
+  if (!game) return
+  hush()
+  await openFolder(() => invoke<Places>('set_place', { game }))
+}
+
+// ---- the tools ----
+
+/** First what is there, then what GitHub has. An answer for another folder comes too late, and is dropped. */
+async function lookAtTools(online: boolean): Promise<void> {
+  const { folder } = work
+  for (const look of online ? [false, true] : [false]) {
+    asking = look
+    if (look) drawSide()
+    try {
+      const answer = await invoke<Tools>('tools', { config: folder, look })
+      if (folder === work.folder && !running) box = answer
+    } finally {
+      asking = false
+      drawSide()
+    }
+  }
+}
+
+async function changeTool(id: string, back: boolean): Promise<void> {
+  const before = box.tools.find(tool => tool.id === id)
+  if (!before) return
+  hush()
+  await run(async () => {
+    box = await invoke<Tools>(back ? 'tool_back' : 'tool_update', { config: work.folder, id })
+    // The clothes are read with ViceRPF, so with another one they may be others.
+    if (id === 'vicerpf') forget()
+    const have = box.tools.find(tool => tool.id === id)?.have
+    say(!back ? `${before.name} ${have ?? ''} is ready.` : have ? `${before.name} is ${have} again.` : `${before.name} was taken away again.`)
+    toolsShown = true
+  }, back ? `Putting ${before.name} back…` : `Getting ${before.name}…`)
+}
+
+// ---- what someone does ----
+
+const SIDE: Record<string, () => unknown> = {
+  tools() {
+    toolsShown = !toolsOpen()
+    drawSide()
+    byId('tools')?.focus()
+    if (toolsShown) byId('bench')!.scrollTo(0, 0)
+  },
+  game: chooseGame,
+  which: () => chooseTarget(OTHER),
+  look: () => lookAtTools(true),
+}
+
+async function used(target: EventTarget | null): Promise<void> {
+  const from = target instanceof Element ? target.closest<HTMLElement>('button, input[type=radio]') : null
+  if (!from) return
+  const { do: what, get, back } = from.dataset
+  if (what) await act(what, from)
+  else if (get ?? back) await changeTool((get ?? back)!, !get)
+  else await SIDE[from.id]?.()
+}
+
+addEventListener('click', ({ target }) => { if (!(target instanceof HTMLInputElement)) used(target).catch(fail) })
+addEventListener('change', ({ target }) => {
+  if (target instanceof HTMLSelectElement && target.id === 'place') chooseTarget(target.value).catch(error => { fail(error); drawSide() })
+  else if (target instanceof HTMLInputElement && target.type === 'radio') used(target).catch(fail)
+})
+// Something dropped on the window would open in place of the page.
+addEventListener('dragover', event => event.preventDefault())
+addEventListener('drop', event => event.preventDefault())
+addEventListener('contextmenu', event => { if (!(event.target as Element).matches('input')) event.preventDefault() })
+// Loading the page again would lose the draft without a question.
+addEventListener('keydown', event => { if (event.key === 'F5' || (event.ctrlKey && event.key.toLowerCase() === 'r')) event.preventDefault() })
+// After a first start without internet it goes on by itself.
+addEventListener('online', () => {
+  if (!known.game || box.tools.some(tool => tool.id === 'vicerpf' && tool.have !== null)) return
+  void run(async () => {
+    hush()
+    if (await invoke<boolean>('prepare', { config: work.folder })) forget()
+  }, 'Getting ViceRPF…')
+})
+
+document.body.innerHTML = `<aside id="side"></aside><main id="bench">
+  <div id="progress" hidden><span id="progress-text" role="status"></span><output></output><progress max="100" aria-labelledby="progress-text"></progress></div>
+  <section id="tool-list" hidden></section><p id="word" role="status"></p><div id="page"></div></main>`
+connect({ busy: () => !!running, run, redraw: drawPage })
+void listen<Progress>('step', ({ payload }) => drawProgress({ ...payload, text: payload.text ?? running }))
+void getCurrentWindow().onCloseRequested(async event => {
+  const name = unsaved()
+  if (running || (name && (document.querySelector('dialog') || !await ask('Close without saving?', [`${name} is not saved yet.`], 'Close', 'Stay')))) event.preventDefault()
+})
+openFolder(() => invoke<Places>('places')).then(async () => {
+  // Nothing was found by itself. That is explained once.
+  if (known.places.length || localStorage.getItem('explained')) return
+  localStorage.setItem('explained', 'yes')
+  await chooseTarget(OTHER)
+}).catch(fail)

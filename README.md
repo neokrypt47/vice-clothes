@@ -1,0 +1,87 @@
+# Vice Clothes
+
+Design your own clothes and buy them in the game's shops. Vice Clothes is a Windows program for a game running in
+LarpMoreBetter or a compatible runner. You choose one of the game's garments, put your own prints on it, set a name, a price and the stores, and it
+is there the next time you play.
+
+![Four pieces made with Vice Clothes](docs/screenshots/clothes.png)
+
+**[Download](../../releases/latest)** · [Usage guide](docs/GUIDE.md) · [How it works and how to build it](docs/BUILDING.md) · [Changes](CHANGELOG.md)
+
+## Features
+
+- **New items, not replacements.** Your piece is an item of its own. The game's garment it is made from stays as it is.
+- **A blank for every type of clothing.** T-shirts, hoodies, jerseys, jackets, trousers, caps, shoes, dresses and more begin with a plain
+  garment that is all yours, from collar to hem.
+- **Several hundred garments of the game** to start from as well, in the game's colors.
+- **Pictures and text** you move, size and turn right on the garment. It can remove the background of a picture.
+- **Paint it anywhere.** Save a blank laid flat as a PNG, paint it in any program, and load it again. It wraps around the garment as you
+  painted it.
+- **All-over patterns** on the blanks: stripes, hoops, diagonals, checks, one color, or your own repeating picture, with separate
+  pictures and text on the front, back, sleeves or legs.
+- **3D preview** that turns and changes while you work, for men and women.
+- **Your price, category and stores.**
+- **Export to one file.** An `.asi` puts your clothes in the game without this program. A `.clothing` file is for changing them in
+  Vice Clothes on another PC.
+- **Sets itself up.** It finds your folders, gets the tools it needs from GitHub, and shows how far it is.
+- **Reversible.** The game's own files are only read. A piece can be removed, and a tool update undone.
+
+![The blanks, the first of each type of clothing](docs/screenshots/blanks.png)
+
+| Patterns | Your own repeating picture |
+| --- | --- |
+| ![Stripes with a crest](docs/screenshots/pattern.png) | ![A citrus pattern](docs/screenshots/own-pattern.png) |
+
+| Pictures and text on each side | One file for all your clothes |
+| --- | --- |
+| ![A number on the back](docs/screenshots/text.png) | ![The export window](docs/screenshots/export.png) |
+
+In these pictures the names of the stores are replaced by numbers. The clothes and logos are made up.
+
+## What you need
+
+- Windows 10 or 11 (64-bit) with WebView2, which Windows usually has already
+- LarpMoreBetter or a compatible runner, set up with your own copy of the game ([which ones work, and which folder it is](docs/GUIDE.md#target-where-your-clothes-go))
+- [VISE](https://github.com/letilav0/VISE) 0.9.10 or newer in that folder. Vice Clothes can install it for you.
+- Internet for the first start
+
+The game and its runners are not part of this project, and there is no help here with getting them.
+
+## Quick start
+
+1. Download `Vice-Clothes-1.1.0-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
+2. Close the game and start `Vice Clothes.exe`. The program is not signed, so Windows may warn you about it. The checksum of
+   the download is on the release page.
+3. Wait about a minute, once, while it gets [ViceRPF](https://github.com/0x000NULL/vicerpf) and reads the clothes from your game.
+4. Check the folder on the left, below **Target**. It has to be that of your runner; **Which folder is it?** explains it. If **Tools** opens by itself, install what it asks for.
+5. Choose **New piece**, pick a blank or another garment, add a color, pattern or picture, give it a name and choose **Make it**.
+6. Start the game and go to one of the stores you chose.
+
+Everything else is in the [usage guide](docs/GUIDE.md).
+
+## Good to know
+
+- **After a game update** your clothes stay off until you open Vice Clothes and save one of them again. If the update changed
+  the game too much, they stay off until there is a new version of this program.
+- **Saves:** if you play without your clothes and save, the game can forget that you bought them. Keep a copy of your save.
+- **Limits:** 60 items. A piece for men and women counts as two. There are no new shapes, only new prints on the game's garments.
+- **Other mods** that change the same three tables of the game cannot be used together with your clothes. The program says so and
+  changes nothing.
+
+## What is in here, and what is not
+
+This repository and the download have no files, pictures or code of the game in them. The program reads what it needs from the
+game on your PC. The clothes you export are different: next to your prints they hold tables made from the game's own, so think about that
+before you share them. Use pictures and logos that you may use.
+
+This is an unofficial fan project. It has nothing to do with the makers of the game, of its runners, VISE or ViceRPF.
+
+## Credits
+
+- **[VISE](https://github.com/letilav0/VISE)** by letilav0 (MIT): shows the clothes in the game. The plugin is built with its headers.
+- **[ViceRPF](https://github.com/0x000NULL/vicerpf)** by 0x000NULL (MIT): reads the game's archives and makes the tables. It is downloaded, not included.
+- [Tauri](https://tauri.app) and the other packages in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+
+## License
+
+[GPL-3.0-or-later](LICENSE). The parts of others keep their own licenses.

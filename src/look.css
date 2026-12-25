@@ -1,0 +1,215 @@
+/* A cutting table: a mat with its grid under every garment, the lettering of pattern sheets, and the yellow of a measuring tape. */
+:root {
+  color-scheme: light dark;
+  --table: light-dark(#dfe6e3, #0f1716);
+  --paper: light-dark(#fafcfb, #18221f);
+  --ink: light-dark(#14211e, #e4ece9);
+  --pencil: light-dark(#4f605b, #9aaca6);
+  --seam: light-dark(#c3cfca, #30403b);
+  --pick: light-dark(#17685a, #63c9b0);
+  --wrong: light-dark(#a92c1b, #ff9480);
+  --mat: #1f5248;
+  --cloth: #12342d;
+  --tape: #f3c62f;
+  --letters: Bahnschrift, 'DIN Alternate', 'Segoe UI', sans-serif;
+  font: 14px/1.45 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  color: var(--ink);
+  background: var(--table);
+  accent-color: var(--pick);
+}
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { display: grid; grid-template-columns: 216px 1fr; height: 100vh; margin: 0; user-select: none; }
+h1, h2, h3, h4, p, dl, dd, ul, fieldset { margin: 0; padding: 0; border: 0; }
+h1, h2, h3, h4 { font-family: var(--letters); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+h1 { font-size: 30px; }
+h2 { font-size: 19px; }
+h3 { font-size: 16px; }
+h4 { font-size: 14px; }
+small, .tip { color: var(--pencil); font-size: 13px; }
+.bad { color: var(--wrong); }
+:focus-visible { outline: 2px solid var(--pick); outline-offset: 2px; }
+
+/* The mat. Its lines are a centimeter apart, and each fifth one is stronger. */
+.mat {
+  --line: #ffffff12;
+  background:
+    repeating-linear-gradient(#fff2 0 1px, #0000 1px 80px), repeating-linear-gradient(90deg, #fff2 0 1px, #0000 1px 80px),
+    repeating-linear-gradient(var(--line) 0 1px, #0000 1px 16px), repeating-linear-gradient(90deg, var(--line) 0 1px, #0000 1px 16px), var(--mat);
+}
+
+/* ---- things to use ---- */
+button, select, input { font: inherit; color: inherit; }
+button, select, input:is([type=text], [type=search], [type=number]) {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--paper);
+}
+button { font-weight: 600; }
+button:hover, select:hover { border-color: var(--pick); }
+button:active { translate: 0 1px; }
+button:disabled, select:disabled { opacity: .45; border-color: var(--seam); translate: none; }
+button.go { border-color: #0000; background: var(--tape); color: #211a00; }
+button.go:hover { background: #ffd84f; }
+button.plain { border-color: #0000; background: none; }
+button.plain:hover { color: var(--pick); text-decoration: underline; text-underline-offset: 3px; }
+input[type=color] { flex: none; width: 34px; height: 34px; padding: 0; border: 0; background: none; }
+input:is([type=text], [type=search]) { user-select: text; }
+input[type=range] { flex: 1 1 90px; min-width: 60px; }
+select { max-width: 100%; }
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { align-items: center; justify-content: space-between; }
+  select::picker-icon { content: ''; width: 7px; height: 7px; margin: 0 2px 4px 8px; border: solid; border-width: 0 2px 2px 0; rotate: 45deg; }
+  ::picker(select) { max-height: 340px; margin-block: 3px; padding: 4px; border: 1px solid var(--seam); border-radius: 3px; background: var(--paper); color: var(--ink); box-shadow: 0 10px 24px #0004; }
+  option { min-height: 30px; padding: 4px 10px; border-radius: 2px; }
+  option:is(:hover, :focus-visible) { outline: 0; background: var(--table); }
+  option:checked { font-weight: 600; }
+  option::checkmark { color: var(--pick); }
+}
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.grow { flex: 1; }
+.slider, .color, .tick { display: flex; align-items: center; gap: 10px; }
+.slider { flex: 1 1 240px; }
+.slider span { min-width: 40px; }
+.color + .slider { margin-left: 12px; }
+.slider output { width: 52px; color: var(--pencil); font-family: var(--letters); text-align: right; }
+.tick { align-items: baseline; padding: 4px 0; }
+.tick input { flex: none; translate: 0 2px; }
+.tick small { display: block; }
+.one-of { display: inline-flex; flex-wrap: wrap; border-bottom: 1px solid var(--seam); }
+.one-of label { position: relative; padding: 6px 12px; margin-bottom: -1px; border-bottom: 3px solid #0000; font-weight: 600; }
+.one-of label:hover { color: var(--pick); }
+.one-of label:has(:checked) { border-color: var(--tape); }
+.one-of label:has(:focus-visible) { outline: 2px solid var(--pick); outline-offset: -2px; }
+.one-of input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+
+/* ---- the side ---- */
+#side { display: flex; flex-direction: column; gap: 8px; padding: 20px 14px 14px; overflow: auto; background: var(--cloth); color: #dbe9e4; }
+#side .name { display: flex; align-items: center; gap: 11px; margin: 0 0 16px 4px; font: 600 18px/1.05 var(--letters); }
+#side .name svg { width: 40px; fill: var(--tape); }
+#side .name path + path { stroke: var(--cloth); stroke-width: 1.8; stroke-dasharray: 3 2; }
+#side nav { display: grid; gap: 2px; margin-bottom: auto; }
+#side nav button { display: flex; justify-content: space-between; border-color: #0000; background: none; }
+#side nav button:hover:enabled { background: #ffffff14; }
+#side nav [aria-current] { background: #ffffff1f; box-shadow: inset 3px 0 var(--tape); }
+#side label { margin: 16px 0 -4px 2px; font-family: var(--letters); }
+#side :is(select, #game, #tools) { width: 100%; border-color: #ffffff38; background: #ffffff0d; }
+#side #where { display: -webkit-box; margin: 0 2px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: #a9c2ba; font-size: 12px; overflow-wrap: anywhere; }
+#side #which { min-height: 0; margin: -2px 0 0; padding: 2px; color: #dbe9e4; font-size: 13px; font-weight: 400; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+#side #which:hover { color: var(--tape); }
+#side #tools { display: flex; justify-content: space-between; align-items: center; }
+#side option { color: var(--ink); }
+#side :focus-visible { outline-color: var(--tape); }
+mark { padding: 0 7px; border-radius: 2px; background: var(--tape); color: #211a00; font-size: 12px; }
+
+/* ---- above the page ---- */
+#bench { overflow: auto; padding: 0 28px; }
+#bench > * { max-width: 1180px; margin-inline: auto; }
+#progress { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; background: var(--table); }
+#progress output { font-family: var(--letters); }
+progress { grid-column: 1 / -1; width: 100%; height: 14px; border: 0; appearance: none; }
+/* It is a tape measure that is pulled out. */
+::-webkit-progress-bar { background: var(--seam); }
+::-webkit-progress-value { background: repeating-linear-gradient(90deg, #0000 0 9px, #211a00 9px 10px) 0 0 / 100% 5px no-repeat, var(--tape); transition: inline-size .25s; }
+progress:not([value]) { background: repeating-linear-gradient(90deg, #0000 0 9px, #211a00 9px 10px) 0 0 / 200% 5px no-repeat, var(--tape); animation: pull 1.2s linear infinite; }
+progress:not([value])::-webkit-progress-bar { background: none; }
+@keyframes pull { to { background-position: 10px 0, 0 0; } }
+#word { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 10px 10px 10px 14px; border-left: 4px solid var(--pick); background: var(--paper); overflow-wrap: anywhere; white-space: pre-line; user-select: text; }
+#word:empty { display: none; }
+#word.bad { border-color: var(--wrong); color: inherit; }
+#tool-list { margin-top: 20px; padding: 18px 20px; background: var(--paper); }
+#tool-list dl > div { display: grid; grid-template-columns: 90px 1fr auto; align-items: start; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--seam); }
+#tool-list dt { font: 600 16px var(--letters); }
+#tool-list > .row { padding-top: 12px; color: var(--pencil); }
+
+/* ---- your clothes ---- */
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 24px 0 18px; }
+.top h1 { flex: 1; }
+.top p { flex-basis: 100%; color: var(--pencil); }
+.heads-up { margin-bottom: 16px; padding: 10px 14px; border-left: 4px solid var(--tape); background: var(--paper); }
+.blank { display: grid; place-content: center; justify-items: center; gap: 10px; min-height: 300px; padding: 30px; color: #e6f1ed; text-align: center; }
+.blank p:first-child { font: 600 20px var(--letters); }
+.blank button:not(.go) { color: var(--ink); }
+.pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 24px 20px; padding-bottom: 32px; list-style: none; }
+.piece { display: grid; grid-template-columns: 1fr auto; align-content: start; gap: 4px 10px; min-width: 0; }
+.piece > :is(canvas, p, .row) { grid-column: 1 / -1; }
+.piece canvas { width: 100%; aspect-ratio: 1; margin-bottom: 8px; cursor: grab; touch-action: pan-y; }
+.piece h2 { font-size: 17px; }
+.piece p { color: var(--pencil); font-size: 13px; }
+.price { font: 600 17px/1.15 var(--letters); }
+.piece .row { gap: 2px; margin-top: 4px; }
+canvas:active { cursor: grabbing; }
+
+/* ---- the draft ---- */
+.bench { display: grid; grid-template-columns: minmax(260px, 5fr) 7fr; gap: 26px; align-items: start; }
+.bench.bare { grid-template-columns: 1fr; }
+.stage { position: sticky; top: 16px; display: grid; gap: 10px; }
+.stage .mat { position: relative; padding-top: 20px; }
+/* The end of the tape along the mat. */
+.stage .mat::before { content: ''; position: absolute; inset: 0 0 auto; height: 20px; background:
+  repeating-linear-gradient(90deg, #211a00 0 1px, #0000 1px 80px) 0 0 / 100% 14px no-repeat, repeating-linear-gradient(90deg, #211a00 0 1px, #0000 1px 16px) 0 0 / 100% 8px no-repeat, var(--tape); }
+.stage canvas { display: block; width: 100%; aspect-ratio: 1; cursor: grab; touch-action: pan-y; }
+.stage .one-of { margin-left: auto; }
+.steps { container-type: inline-size; min-width: 0; }
+.step { display: grid; gap: 14px; margin-bottom: 16px; padding: 18px 20px 20px; background: var(--paper); }
+.part { display: grid; justify-items: start; gap: 12px; min-width: 0; }
+.part + .part { padding-top: 18px; border-top: 1px dashed var(--seam); }
+.part > :is(.row, .slider, .flats) { width: 100%; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatches button { display: flex; align-items: center; gap: 8px; padding: 0 10px 0 0; overflow: hidden; font-weight: 400; }
+.swatches svg { width: 32px; height: 32px; }
+.swatches [aria-pressed=true] { border-color: var(--pick); box-shadow: 0 0 0 1px var(--pick); font-weight: 600; }
+.garments { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 16px 14px; margin: 8px 0 16px; }
+.garments button { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: none; text-align: left; font-weight: 400; overflow-wrap: anywhere; }
+.garments canvas { width: 100%; aspect-ratio: 1; margin-bottom: 6px; }
+.garments button:hover { color: var(--pick); }
+.garments button:hover canvas { outline: 2px solid var(--pick); outline-offset: 2px; }
+#clothes-search { flex: 1 1 200px; }
+.flats { display: flex; flex-wrap: wrap; gap: 20px; }
+.flat { display: grid; flex: 1 1 250px; gap: 12px; max-width: 520px; min-width: 0; }
+.flat > canvas { width: 100%; aspect-ratio: 1; touch-action: none; }
+.flat > canvas[tabindex='0'] { cursor: move; }
+.flat > canvas[tabindex='-1'] { max-width: 260px; }
+.tools { display: grid; gap: 10px; min-height: 40px; }
+.tools input[type=text] { flex: 1 1 140px; min-width: 0; }
+.fields { display: grid; grid-template-columns: 5fr 3fr 5fr; gap: 14px; }
+.fields label { display: grid; gap: 5px; min-width: 0; }
+.fields :is(input, select) { width: 100%; }
+@container (width < 480px) { .fields { grid-template-columns: 1fr; } }
+.group { min-width: 0; }
+.group legend { padding: 0 0 4px; font: 600 14px var(--letters); }
+.stores { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0 16px; margin-left: 24px; }
+.group details { margin-left: 24px; }
+.group details .stores { margin: 0; }
+summary { padding: 6px 0; }
+.finish { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 0 -28px; padding: 12px 28px; border-top: 1px solid var(--seam); background: var(--table); }
+.finish p { flex: 1; color: var(--pencil); }
+/* What Tab reaches is not under that. */
+.step :is(input, select, button) { scroll-margin-block: 30px 90px; }
+
+/* ---- questions ---- */
+dialog { width: min(480px, 92vw); padding: 0; border: 0; border-top: 8px solid var(--tape); border-radius: 0 0 4px 4px; background: var(--paper); color: inherit; box-shadow: 0 20px 60px #0007; }
+dialog::backdrop { background: #06130fb0; }
+dialog form { display: grid; gap: 14px; padding: 20px 22px; }
+dialog p { overflow-wrap: anywhere; }
+code { padding: 1px 4px; border-radius: 2px; background: var(--table); font: 13px Consolas, monospace; }
+.runners dt { font-weight: 600; }
+.runners dd + dt { margin-top: 8px; }
+dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.roll { max-height: 34vh; overflow: auto; }
+.roll .tick { align-items: center; }
+.roll .tick input { translate: none; }
+.roll canvas { flex: none; width: 40px; height: 40px; }
+
+@media (width < 900px) {
+  body { grid-template-columns: 176px 1fr; }
+  #bench { padding: 0 18px; }
+  .finish { margin: 0 -18px; padding-inline: 18px; }
+  .bench { grid-template-columns: 1fr; }
+  .stage { position: static; max-width: 380px; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

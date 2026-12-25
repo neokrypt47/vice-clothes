@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vice Clothes",
+  "version": "1.1.0",
+  "identifier": "local.vice.clothes",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "create": false,
+      "title": "Vice Clothes",
+      "width": 1240,
+      "height": 860,
+      "minWidth": 720,
+      "minHeight": 520,
+      "center": true,
+      "backgroundColor": "#12342d"
+    }],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src ipc: http://ipc.localhost; img-src 'self'"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
