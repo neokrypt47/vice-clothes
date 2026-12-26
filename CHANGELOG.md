@@ -1,5 +1,13 @@
 # Changes
 
+## 1.4.1
+
+- Fixed: the page stopped working when a pattern with one color was changed to a texture
+- A large archive opens faster and needs far less memory
+- **Take out** keeps the other pieces selected
+- Deleting pieces from the archive says clearly which designs are gone
+- An old error goes away once the next picture is added
+
 ## 1.4.0
 
 - **Paste pictures:** with Ctrl+V on any step, or with the new **Paste** button

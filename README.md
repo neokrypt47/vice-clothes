@@ -54,7 +54,7 @@ The game and its runners are not part of this project, and there is no help here
 
 ## Quick start
 
-1. Download `Vice-Clothes-1.4.0-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
+1. Download `Vice-Clothes-1.4.1-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
 2. Close the game and start `Vice Clothes.exe`. It has no Windows publisher certificate, so Windows may warn you
    about it. The checksum of the download is on the release page. Later versions come by themselves, with the **Update** button.
 3. Wait about a minute, once, while it gets [ViceRPF](https://github.com/0x000NULL/vicerpf) and reads the clothes from your game.

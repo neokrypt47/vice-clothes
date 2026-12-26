@@ -10,7 +10,7 @@ import type { Entry } from './float.ts'
 import { ask, byId, fail, hush, safe, put, say, work as open } from './kit.ts'
 import { drawItems as drawLayers, loose, tidy, type Item } from './layers.ts'
 import { fieldsOf } from './layout.ts'
-import { drawFills, drawSheet, drawWorn, facing, insideColor, printSide, QUICK, readShirt, shapeOn, toSheet, WHOLE, type PartFill, type Pattern, type PatternKind, type Shirt, type ShirtData, type WornPrint } from './shirt.ts'
+import { drawFills, drawSheet, drawWorn, facing, insideColor, printSide, QUICK, readShirt, shapeOn, tidyPattern, toSheet, WHOLE, type PartFill, type Pattern, type PatternKind, type Shirt, type ShirtData, type WornPrint } from './shirt.ts'
 import * as studio from './studio.ts'
 import type { Print } from './studio-view.ts'
 import { drawPainted, drawTemplate, mainColor, paintOf, refit, wearerOf, type TemplatePlace } from './template.ts'
@@ -242,7 +242,9 @@ export async function repair(): Promise<void> {
 
 // ---- pictures ----
 
+/** The ones that were used last. */
 const bitmaps = new Map<string, Promise<ImageBitmap | null>>()
+const MOST_BITMAPS = 150
 
 /** PNG data as a picture. The page may not load it from an address, so it is decoded here. */
 function decode(data: string): Promise<ImageBitmap | null> {
@@ -251,8 +253,9 @@ function decode(data: string): Promise<ImageBitmap | null> {
     const [head, body] = data.split(',', 2)
     const bytes = Uint8Array.from(atob(body), char => char.charCodeAt(0))
     picture = createImageBitmap(new Blob([bytes], { type: /^data:([^;]+)/.exec(head)?.[1] })).catch(() => null)
-    bitmaps.set(data, picture)
-  }
+    if (bitmaps.size >= MOST_BITMAPS) bitmaps.delete(bitmaps.keys().next().value!)
+  } else bitmaps.delete(data)
+  bitmaps.set(data, picture)
   return picture
 }
 
@@ -686,21 +689,56 @@ function wireCard(canvas: HTMLCanvasElement): void {
   const key = keyOf(canvas)
   const made = JSON.stringify([piece.base, piece.areas, piece.thumb?.length])
   let own = worn.get(key)
-  if (own?.made !== made) {
-    own = { made, garment: wear3d(piece, view === 'library').catch(() => null) }
-    worn.set(key, own)
-  }
+  if (own?.made !== made) own = { made, garment: wear3d(piece, view === 'library').catch(() => null) }
+  // The one that was seen last is the last to go.
+  worn.delete(key)
+  worn.set(key, own)
   const mine = own
   void mine.garment.then(garment => {
+    if (worn.get(key) !== mine) return
     mine.ready = garment
     if (!garment || !canvas.isConnected) return
     canvas.tabIndex = 0
     canvas.setAttribute('aria-label', `${piece.name}. Turn it with the arrow keys or by dragging.`)
-    wireTurn(canvas, () => turns.get(key) ?? 0, way => { turns.set(key, way); drawCard(canvas, garment) })
+    wireTurn(canvas, () => turns.get(key) ?? 0, way => {
+      turns.set(key, way)
+      const now = worn.get(key)?.ready
+      if (now) drawCard(canvas, now)
+    })
     paints.set(canvas, (paints.get(canvas) ?? 0) + 1)
     drawCard(canvas, garment)
     spin()
   })
+}
+
+/** How large the page makes a card at first. */
+const STILL = 240
+/** Garments that stay loaded. Each takes several megabytes, and the archive can have any number of them. */
+const KEPT = 24
+let sight: IntersectionObserver | undefined
+/** Loads the garments of the cards that are on the screen or close to it, and lets go of others. */
+function watchCards(page: HTMLElement): void {
+  sight?.disconnect()
+  const near = new Set<string>()
+  const cards = [...page.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]')]
+  sight = new IntersectionObserver(found => {
+    for (const { target, isIntersecting } of found) {
+      const canvas = target as HTMLCanvasElement
+      if (isIntersecting) { near.add(keyOf(canvas)); wireCard(canvas) } else near.delete(keyOf(canvas))
+    }
+    for (const [key, old] of worn) {
+      if (worn.size <= KEPT) break
+      if (near.has(key)) continue
+      worn.delete(key)
+      dropPrints(old.ready?.prints ?? [])
+      old.ready = undefined
+      old.garment = Promise.resolve(null)
+      // Its small still picture is enough until it is seen again.
+      const card = cards.find(canvas => keyOf(canvas) === key)
+      if (card) { card.width = card.height = STILL; void paint(card) }
+    }
+  }, { root: byId('bench'), rootMargin: '300px 0px' })
+  for (const canvas of cards) sight.observe(canvas)
 }
 
 function drawCard(canvas: HTMLCanvasElement, garment: Worn): boolean {
@@ -844,6 +882,7 @@ async function addPicture(file: Blob, tile = false): Promise<void> {
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(picture, 0, 0, canvas.width, canvas.height)
   picture.close()
+  hush()
   const pattern = tile && draft?.areas[0]?.pattern
   if (pattern) {
     studio.remember()
@@ -946,7 +985,12 @@ function editPattern(pattern: Pattern, input: HTMLInputElement | HTMLSelectEleme
   if (key === 'kind') {
     if (!done) return true
     pattern.kind = value as PatternKind
-    if (value === 'texture') { pattern.texture ??= 'camo'; pattern.size = Math.max(pattern.size, 24) }
+    if (value === 'texture') {
+      pattern.texture ??= 'camo'
+      pattern.size = Math.max(pattern.size, 24)
+      // It has two colors, and stripes can have one.
+      pattern.bands[1] ??= { color: inkFor(), width: pattern.bands[0].width }
+    }
     desk.redraw()
   } else if (group === 'own') {
     if (!done) return true
@@ -1005,7 +1049,7 @@ export function mount(): void {
   }
   showWorn()
   paintAll(page)
-  page.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]').forEach(wireCard)
+  watchCards(page)
   spin()
 }
 
@@ -1066,7 +1110,7 @@ function startView(garment: Garment, color: GarmentColor): void {
 type Design = Pick<DraftArea, 'mode' | 'size' | 'items' | 'other' | 'pattern'>[]
 async function designOf(id: string, inLibrary: boolean): Promise<Design> {
   const { areas } = JSON.parse(await invoke<string>('clothes_design', { config: folderOf(inLibrary), id })) as { areas: Design }
-  return areas.map(area => ({ ...area, items: tidy(area.items), other: area.other && tidy(area.other) }))
+  return areas.map(area => ({ ...area, items: tidy(area.items), other: area.other && tidy(area.other), pattern: tidyPattern(area.pattern) }))
 }
 
 async function openPiece(id: string): Promise<void> {
@@ -1203,8 +1247,9 @@ async function remove(ids: string[]): Promise<void> {
   if (!pieces.length) return
   const one = pieces.length === 1
   const what = one ? pieces[0].name : `${pieces.length} pieces`
-  const inGame = inLibrary && !list?.shelf && pieces.some(piece => list?.pieces.some(({ id }) => id === piece.id))
-  const lines = [!inGame ? `This deletes the design${one ? '' : 's'}, too.` : one ? 'It stays in the game.' : 'What is in the game stays there.']
+  const inGame = inLibrary && !list?.shelf ? pieces.filter(piece => list?.pieces.some(({ id }) => id === piece.id)).length : 0
+  const lines = inGame < pieces.length ? [`This deletes the design${one ? '' : 's'}, too.`] : []
+  if (inGame) lines.push(one ? 'It stays in the game.' : inGame < pieces.length ? `The ${inGame} in the game ${inGame === 1 ? 'stays' : 'stay'} there.` : 'They stay in the game.')
   if (!inLibrary && !list?.shelf) lines.push(IN_USE)
   if (!await ask(`Delete ${what}${inLibrary ? ' from the archive' : ''}?`, lines, 'Delete')) return
   await desk.run(async () => {
@@ -1222,11 +1267,11 @@ async function move(ids: string[], back: boolean): Promise<void> {
   const what = one ? pieces[0].name : `${pieces.length} pieces`
   if (back && !await ask(`Take ${what} out of the game?`, [`${one ? 'It stays' : 'They stay'} in the archive.`, IN_USE], 'Take out')) return
   // An open draft of one of them would be saved to where it no longer is.
-  if (draft?.id && ids.includes(draft.id) && !await discard()) return
+  if (draft?.id && pieces.some(piece => piece.id === draft?.id) && !await discard()) return
   await desk.run(async () => {
     hush()
     await invoke('clothes_move', { config: open.folder, ids: pieces.map(piece => piece.id), back })
-    for (const id of ids) chosen.delete(id)
+    for (const { id } of pieces) chosen.delete(id)
     say(back ? `${what} ${one ? 'is' : 'are'} in the archive.` : `${what} ${one ? 'is' : 'are'} in the game the next time you play.`)
   }, back ? `Taking out ${what}…` : `Adding ${what} to the game…`)
 }
@@ -1243,7 +1288,7 @@ async function bringOut(ids: string[]): Promise<void> {
   if (!answer) return
   const pack = !!host.querySelector('[value=asi]:checked')
   const one = pieces.length === 1
-  const name = one ? pieces[0].name.replace(/[\\/:*?"<>|]+/g, ' ').trim() : 'My clothes'
+  const name = one && pieces[0].name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'My clothes'
   const end = pack ? 'asi' : 'clothing'
   // VISE starts plugins by name, and this one has to come before its vise-textures.asi.
   let to = await files.save({ defaultPath: `${pack ? 'Clothes - ' : ''}${name}.${end}`, filters: [{ name: pack ? 'Clothes for the game' : 'Custom clothing', extensions: [end] }] })
@@ -1264,7 +1309,7 @@ async function bringOut(ids: string[]): Promise<void> {
 /** What to do with pieces that are here already. Empty: nothing. */
 async function askSame(names: string[]): Promise<string> {
   const one = names.length === 1
-  const { answer } = await put(`<h2 id="question">${one ? 'This piece is here already' : `${names.length} pieces are here already`}</h2><p>${safe(names.join(', '))}</p>
+  const { answer } = await put(`<h2 id="question">${one ? 'This piece is here already' : `${names.length} pieces are here already`}</h2><p>${safe(names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', '))}</p>
     <p>Replace keeps what you bought in your save.</p>
     <footer><button value="">Cancel</button><button value="both">Keep both</button><button value="replace" class="go" autofocus>Replace</button></footer>`)
   return answer

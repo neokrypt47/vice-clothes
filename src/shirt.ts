@@ -71,6 +71,19 @@ const CUFF = 0.022
 /** How wide the strip behind the sleeve is at the shoulder and further down, in cm. */
 const SEAM = [0.5, 2.2]
 const MAX_BANDS = 12
+/** The pattern of a design from a file, with what it lacks. */
+export function tidyPattern(from: unknown): Pattern | undefined {
+  if (!from || typeof from !== 'object') return undefined
+  const usual = newPattern()
+  const next = { ...usual, ...from } as Pattern
+  if (!Object.hasOwn(patternNames, next.kind)) next.kind = 'plain'
+  for (const key of ['shift', 'size'] as const) if (!Number.isFinite(next[key])) next[key] = usual[key]
+  const bands = (Array.isArray(next.bands) ? next.bands : []).filter(band => typeof band?.color === 'string' && Number.isFinite(band.width))
+  next.bands = bands.length ? bands.slice(0, MAX_BANDS) : usual.bands
+  // A texture has two colors.
+  if (next.kind === 'texture' && next.bands.length < 2) next.bands.push({ color: '#000000', width: next.bands[0].width })
+  return next
+}
 export const moreBands = (pattern: Pattern) => pattern.bands.length < MAX_BANDS
 
 const bytes = (text: string) => Uint8Array.from(atob(text), char => char.charCodeAt(0)).buffer

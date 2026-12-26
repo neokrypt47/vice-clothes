@@ -549,3 +549,18 @@ test('a fill stays below the other layers, one for each part', () => {
   assert.equal(loose(list).length, 3)
   assert.equal(moveItem(list[0], [0, 0, 0.5, 0.5], [0, 0, 1, 1]).w, 1)
 })
+
+test('a pattern from a file gets what it lacks', async () => {
+  const { tidyPattern } = await import('../src/shirt.ts')
+  const one = { color: '#ff0000', width: 5 }
+  // A texture has two colors. Stripes may have one.
+  assert.equal(tidyPattern({ ...newPattern(), kind: 'texture', texture: 'camo', bands: [one] }).bands.length, 2)
+  assert.deepEqual(tidyPattern({ ...newPattern(), kind: 'stripes', bands: [one] }).bands, [one])
+  const whole = { ...newPattern('#123456'), kind: 'checks', collar: '#000000' }
+  assert.deepEqual(tidyPattern(whole), whole)
+  for (const bad of [{}, { bands: [] }, { bands: 'x', size: null, shift: 'a', kind: 'toString' }, { bands: [null, {}, 3] }]) {
+    const pattern = tidyPattern(bad)
+    assert.ok(pattern.bands.length && pattern.kind === 'plain' && Number.isFinite(pattern.size) && Number.isFinite(pattern.shift))
+  }
+  assert.equal(tidyPattern(undefined), undefined)
+})
