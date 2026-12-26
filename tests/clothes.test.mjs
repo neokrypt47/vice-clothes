@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 const {
-  design, findColor, hasBoth, lead, missing, moveItem, newAreas, pickGarments, sameLayout, secondItems, sectionsFor, shownOn, storeText, unchanged, usable,
+  design, findColor, hasBoth, lead, missing, moveItem, newAreas, pickGarments, sameLayout, secondItems, sectionsFor, shownOn, slots, slotsOf, storeText, unchanged, usable,
 } = await import('../src/clothes.ts')
-const { batches, renderExport, renderGarments, renderPage } = await import('../src/view.ts')
+const { fits, renderChosen, renderExport, renderGarments, renderPage, renderSlots } = await import('../src/view.ts')
+const { lay, loose } = await import('../src/layers.ts')
 
 const area = (picture, box, more = {}) => ({ layers: [0], picture, box, ...more })
 const base = (item, areas, more = {}) => ({ item, preset: '0x1', section: 'tees', areas, ...more })
@@ -118,7 +119,7 @@ test('the page shows the steps, keeps names as text and stops while something ru
   const piece = { id: 'a_1', name: '<b>', price: 1500, base: { m: '0x0A', f: null }, section: 'tees', stores: null, areas: [], tile: null }
   const list = page({ list: { ready: true, problem: null, pieces: [piece], catalog: null } }, false)
   assert.match(list, /&lt;b&gt;/)
-  assert.match(list, /<b class="price">\$1,500<\/b>\s*<p>T-Shirts · Men</)
+  assert.match(list, /<b class="price">\$1,500<\/b>\s*<p>T-Shirts · Men · 1\u00a0slot</)
   assert.match(list, /<canvas[^>]*data-thumb="[^"]+" role="img" aria-label="[^"]+">/)
   assert.match(page({ list: { ready: false, problem: 'Gone.', pieces: [], catalog: null }, catalog: undefined }, false), /Gone\.[^]*No clothes yet/)
   assert.match(page({ list: undefined, problem: 'Bad' }, false), /data-do="reload"/)
@@ -246,21 +247,40 @@ test('pieces can go out as files even if none can be made here', () => {
   assert.match(list({ problem: 'No game.' }), /clothes-import"[^>]* disabled/)
   assert.doesNotMatch(list({ problem: 'No game.' }), /data-do="export[^>]* disabled/)
   assert.match(list({}, undefined, true), /data-do="export"[^>]* data-id="a_1"[^>]* disabled/)
-  assert.doesNotMatch(list({}, [piece]), /clothes-export-all/)
   assert.match(list({ note: 'It adds <x>.' }), /class="heads-up"[^>]*>It adds &lt;x&gt;\./)
 })
 
-test('a group of pieces is chosen for one file', () => {
-  const pieces = [{ id: 'a_1', name: '<A>', thumb: 'data:image/webp;base64,AA' }, { id: 'b_1', name: 'B', thumb: 'https://example.com/x.png' }, { id: 'c_1', name: 'C' }]
-  const html = renderExport(pieces, ['a_1', 'c_1'])
-  const checked = value => new RegExp(`value="${value}" checked`).test(html)
-  assert.deepEqual(['a_1', 'b_1', 'c_1', 'asi', 'clothing'].map(checked), [true, false, true, true, false])
-  assert.match(html, /name="all"><span>All 3/)
-  assert.match(html, /&lt;A&gt;/)
-  assert.doesNotMatch(html, /example\.com|<A>|<img/, 'the page may not load pictures by address')
-  assert.equal(html.match(/<canvas/g).length, 2)
-  assert.match(renderExport(pieces, ['a_1', 'b_1', 'c_1']), /name="all" checked/)
-  assert.doesNotMatch(renderExport(pieces.slice(0, 1), ['a_1']), /name="all"/)
+test('the export says which file goes without this program', () => {
+  const pieces = [{ id: 'a_1', name: '<A>', base: { m: '0x0A', f: '0x0B' } }, { id: 'b_1', name: 'B', base: { m: '0x0A', f: null } }]
+  const html = renderExport(pieces, 3)
+  assert.match(html, /Export 2 pieces/)
+  assert.match(html, /value="asi" checked/)
+  assert.match(html, /Standalone mod \(\.asi\)<small>Works without Vice Clothes\./)
+  assert.match(renderExport(pieces.slice(0, 1)), /Export &lt;A&gt;</)
+  // More than a game takes only goes into a file to edit.
+  const much = renderExport(pieces, 2)
+  assert.match(much, /value="asi" disabled/)
+  assert.match(much, /3 slots, and a game has 2/)
+  assert.match(much, /value="clothing" checked/)
+})
+
+test('pieces can be selected, and what is offered fits all of them', () => {
+  const piece = (id, base = { m: '0x0A', f: null }) => ({ id, name: id, price: 15, base, section: 'tees', stores: null, areas: [], tile: null })
+  const all = { ready: true, problem: null, catalog: null, limit: 2, pieces: [piece('a'), piece('b'), piece('c', { m: '0x0A', f: '0x0B' })] }
+  const mine = { ...all, pieces: [piece('b')] }
+  const show = (view, ids, more = {}) => renderChosen({ view, list: view === 'library' ? mine : all, library: all, locked: false, chosen: new Set(ids), ...more })
+  assert.match(show('clothes', []), /id="choose-all" data-choose=""><span[^>]*>Select all</)
+  assert.doesNotMatch(show('clothes', []), /<button/)
+  assert.match(show('clothes', ['a']), />1 piece selected</)
+  assert.match(show('clothes', ['a', 'b', 'c']), /id="choose-all" data-choose="" checked><span[^>]*>3 pieces selected</)
+  const names = html => [...html.matchAll(/data-do="([^"]+)"/g)].map(([, name]) => name)
+  assert.deepEqual(names(show('clothes', ['a', 'b'])), ['away-some', 'export-some', 'remove-some'])
+  assert.deepEqual(names(show('clothes', ['a'], { list: { ...all, shelf: true } })), ['export-some', 'remove-some'])
+  assert.deepEqual(names(show('library', ['a'])), ['in-some', 'export-some', 'remove-some'])
+  assert.deepEqual(names(show('library', ['b'])), ['away-some', 'export-some', 'remove-some'])
+  assert.deepEqual(names(show('library', ['a', 'b'])), ['in-some', 'away-some', 'export-some', 'remove-some'])
+  assert.match(show('library', ['a', 'c']), /data-do="in-some" class="go" title="Needs 3 slots, 1 free" disabled/)
+  assert.match(page({ list: all, chosen: new Set(['b']) }, false), /data-choose="b" aria-label="Select b" checked/)
 })
 
 test('no sliver of the next stripe shows at the shoulder', () => {
@@ -470,7 +490,7 @@ test('the design step shows the layers from the top down, and names stay text', 
   assert.match(list, /Show Star/)
   const html = renderStudio(studio({ picked: [items[1]], spots: [{ name: 'Front', spots: [{ id: 'chest', name: 'Chest' }] }], scale: { cm: 50, x: 0.4, y: 0.1 } }), print({ items, blank: true, places: [{ index: 1, name: 'Front', count: 2 }, { index: 2, name: 'Back', count: 0 }], index: 1 }), '', '#123456')
   assert.doesNotMatch(html, /<img|<b>[<]/)
-  assert.match(html, /id="clothes-spot-1"[^>]* checked>Front \(2\)/)
+  assert.match(html, /id="clothes-spot-1"[^>]* checked><span>Front<mark[^>]*>2</)
   assert.match(html, /data-do="l-spot" data-index="0" data-id="chest"/)
   assert.match(html, /<option value="2">Back/)
   assert.ok(!html.includes('The game’s print'), 'there is no print of the game on a blank')
@@ -478,16 +498,15 @@ test('the design step shows the layers from the top down, and names stay text', 
   assert.match(renderStudio(studio(), print({ blank: true, pair: true }), '', '#123456'), /shows it mirrored/)
 })
 
-test('the archive groups pieces by their file and shows which are in the game', () => {
+test('the archive is one gallery and shows which pieces are in the game', () => {
   const piece = (id, name) => ({ id, name, price: 15, base: { m: '0x0A', f: null }, section: 'tees', stores: null, areas: [], tile: null })
-  const library = { ready: true, problem: null, catalog: null, pieces: [piece('a_1', 'A'), piece('b_1', 'B'), piece('c_1', '<C>')], from: { b_1: 'Summer', c_1: 'Summer' } }
-  assert.deepEqual(batches(library).map(batch => [batch.name, batch.pieces.length]), [['', 1], ['Summer', 2]])
+  const library = { ready: true, problem: null, catalog: null, pieces: [piece('a_1', 'A'), piece('b_1', 'B'), piece('c_1', '<C>')] }
   const show = (list = {}, more = {}) => page({ view: 'library', library, list: { ready: true, problem: null, pieces: [piece('b_1', 'B')], catalog: null, ...list }, ...more }, false)
   const html = show()
   assert.match(html, /<h1>Archive/)
   assert.match(html, /data-do="put-away"[^>]* data-id="b_1"/)
   assert.match(html, /data-do="put-in" class="go" data-id="c_1"/)
-  assert.match(html, /Add 1 more to game/)
+  assert.equal(html.match(/<ul class="pieces"/g).length, 1)
   assert.doesNotMatch(html, /data-do="edit" data-id="b_1"|<C>/, 'what is in the game is changed there')
   assert.doesNotMatch(show({ shelf: true }), /put-in|put-away|In the game/, 'without a target there is no game')
   assert.match(show({}, { library: { ...library, pieces: [] } }), /The archive is empty/)
@@ -495,4 +514,38 @@ test('the archive groups pieces by their file and shows which are in the game', 
   assert.match(mine, /data-do="put-away"[^>]* data-id="b_1"/)
   assert.match(page({ draft: draft(tee) }), /data-do="save-library"/)
   assert.doesNotMatch(page({ draft: draft(tee), list: { ready: true, problem: null, pieces: [], catalog: null, shelf: true } }), /save-library/)
+})
+
+test('the places of a game are counted, and a piece that does not fit cannot be added', () => {
+  const piece = (id, base, more = {}) => ({ id, name: id, price: 5, base, section: 'tees', stores: null, areas: [], thumb: null, ...more })
+  const both = { m: '0x0A', f: '0x0B' }
+  const full = { ready: true, problem: null, catalog: null, limit: 4, pieces: [piece('a', both), piece('b', { m: '0x0A', f: null })] }
+  assert.equal(slotsOf(both), 2)
+  assert.deepEqual(slots(full), { used: 3, free: 1, limit: 4 })
+  // What is saved again has its place already.
+  assert.deepEqual(slots(full, 'a'), { used: 1, free: 3, limit: 4 })
+  assert.match(page({ list: full }, false), />3\/4 slots used</)
+  assert.doesNotMatch(page({ list: full }, false), /role="meter"| free</)
+  assert.doesNotMatch(page({ list: { ...full, shelf: true } }, false), /slots used/)
+  assert.equal(fits(full, draft(tee)), false)
+  assert.equal(fits(full, draft(tee, { id: 'a' })), true)
+  assert.equal(fits(full, draft(tee, { library: true })), true)
+  assert.match(renderSlots(full, draft(tee)), /Needs 2 slots, 1 free/)
+  assert.match(renderSlots(full, draft(tee, { id: 'a' })), />2 slots</)
+})
+
+test('a fill stays below the other layers, one for each part', () => {
+  const fill = texture => ({ kind: 'shape', shape: 'square', base: true, fill: 'texture', texture, color: '#fff', x: 0.2, y: 0.2, w: 0.3, ratio: 1, turn: 20 })
+  const list = [picture(), picture()]
+  lay(list, [picture({ w: 0.1 }), fill('camo')])
+  assert.deepEqual(list.map(item => !!item.base), [true, false, false, false])
+  assert.deepEqual([list[0].x, list[0].w, list[0].turn], [0.5, 1, 0])
+  lay(list, [fill('dots')])
+  assert.deepEqual([list.length, list[0].texture], [4, 'dots'])
+  // Moved up by hand, it goes back down.
+  list.push(list.shift())
+  lay(list, [])
+  assert.equal(list[0].texture, 'dots')
+  assert.equal(loose(list).length, 3)
+  assert.equal(moveItem(list[0], [0, 0, 0.5, 0.5], [0, 0, 1, 1]).w, 1)
 })

@@ -21,6 +21,8 @@ export interface Item {
   opacity?: number
   /** It takes away what is below it, down to the cloth. */
   cut?: boolean
+  /** It fills the whole part of the garment and lies below all others. Its place and size do not count. */
+  base?: boolean
   hidden?: boolean
   locked?: boolean
   /** Layers with the same number are chosen together. */
@@ -53,6 +55,17 @@ export interface Item {
 }
 type Ctx = CanvasRenderingContext2D
 export type Decode = (data: string) => Promise<ImageBitmap | null>
+
+/** The layers that have a place of their own. */
+export const loose = (items: Item[]) => items.filter(item => !item.base)
+/** A fill goes below the others and takes the place of the one before, and the rest on top. */
+export function lay(list: Item[], next: Item[]): void {
+  const base = next.findLast(item => item.base)
+  const rest = [...loose(list), ...loose(next)]
+  const old = list.find(item => item.base)
+  if (base) Object.assign(base, { x: 0.5, y: 0.5, w: 1, ratio: 1, turn: 0, stretch: undefined, group: undefined })
+  list.splice(0, list.length, ...base ? [base] : old ? [old] : [], ...rest)
+}
 
 export const tall = (item: Item) => item.w * item.ratio * (item.stretch ?? 1)
 const LETTERS = 200
@@ -139,7 +152,7 @@ function beside(ctx: Ctx, width: number, height: number, draw: (ctx: Ctx) => voi
 }
 
 /** The color, gradient or texture, for a box with 0 in the middle. */
-function dye(ctx: Ctx, item: Item, width: number, height: number): string | CanvasGradient | CanvasPattern {
+export function dye(ctx: Ctx, item: Item, width: number, height: number): string | CanvasGradient | CanvasPattern {
   const [color, second] = [item.color ?? '#ffffff', item.color2 ?? '#000000']
   if (item.fill === 'fade') {
     const angle = (item.way ?? 90) * Math.PI / 180

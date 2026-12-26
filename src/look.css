@@ -67,7 +67,8 @@ select { max-width: 100%; }
   option { min-height: 30px; padding: 4px 10px; border-radius: 2px; }
   option:is(:hover, :focus-visible) { outline: 0; background: var(--table); }
   option:checked { font-weight: 600; }
-  option::checkmark { color: var(--pick); }
+  option::checkmark { color: var(--pick); font-family: 'Segoe UI'; }
+  .faces option { height: 34px; font-size: 17px; line-height: 26px; overflow: hidden; white-space: nowrap; }
 }
 
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -137,7 +138,7 @@ progress:not([value])::-webkit-progress-bar { background: none; }
 .blank p:first-child { font: 600 20px var(--letters); }
 .blank button:not(.go) { color: var(--ink); }
 .pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 24px 20px; padding-bottom: 32px; list-style: none; }
-.piece { display: grid; grid-template-columns: 1fr auto; align-content: start; gap: 4px 10px; min-width: 0; }
+.piece { position: relative; display: grid; grid-template-columns: 1fr auto; align-content: start; gap: 4px 10px; min-width: 0; }
 .piece > :is(canvas, p, .row) { grid-column: 1 / -1; }
 .piece .row button { padding-inline: 9px; }
 .piece canvas { width: 100%; aspect-ratio: 1; margin-bottom: 8px; cursor: grab; touch-action: pan-y; }
@@ -146,6 +147,13 @@ progress:not([value])::-webkit-progress-bar { background: none; }
 .price { font: 600 17px/1.15 var(--letters); }
 .piece .row { gap: 2px; margin-top: 4px; }
 canvas:active { cursor: grabbing; }
+.choose { position: absolute; top: 0; left: 0; z-index: 1; display: flex; padding: 10px 14px 14px 10px; cursor: pointer; }
+:is(.choose, #chosen) input { width: 20px; height: 20px; margin: 0; cursor: pointer; }
+.choose input:not(:checked) { opacity: .75; }
+.piece:has(.choose :checked) canvas { outline: 3px solid var(--tape); }
+#chosen { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 50px; margin-bottom: 10px; padding: 8px 0 8px 10px; background: var(--table); }
+#chosen .tick { align-items: center; min-width: 170px; padding: 0; font-weight: 600; cursor: pointer; }
+#chosen .tick input { translate: none; }
 
 /* ---- the draft ---- */
 .bench { display: grid; grid-template-columns: minmax(260px, 5fr) 7fr; gap: 26px; align-items: start; }
@@ -189,9 +197,6 @@ summary { padding: 6px 0; }
 .step :is(input, select, button) { scroll-margin-block: 30px 90px; }
 
 /* ---- the library ---- */
-.batch { margin-bottom: 12px; }
-.batch > header { padding-bottom: 12px; border-bottom: 1px dashed var(--seam); margin-bottom: 16px; min-height: 47px; }
-.batch h2 small { margin-left: 4px; font-weight: 400; }
 .dropping #bench { outline: 3px dashed var(--pick); outline-offset: -8px; }
 
 /* ---- the design: what to add, the print, its layers ---- */
@@ -228,6 +233,13 @@ summary { padding: 6px 0; }
 .signs-row { display: inline-flex; gap: 3px; }
 #studio-align { display: grid; gap: 8px; }
 #studio-align select { min-height: 32px; padding-block: 3px; }
+.to { display: inline-flex; align-items: center; gap: 8px; }
+.studio .one-of mark { margin-left: 6px; padding: 0 5px; }
+.adds .grow { flex: 1; }
+.reach .one-of { flex-wrap: nowrap; }
+.reach .one-of label { padding-inline: 5px; }
+.faces { height: 36px; overflow: hidden; font-size: 16px; line-height: 24px; white-space: nowrap; }
+#slots { flex-basis: 100%; }
 .spots { gap: 5px; }
 .spots b { min-width: 60px; font: 600 14px var(--letters); }
 .studio .spots button { font-weight: 400; }
@@ -264,19 +276,29 @@ summary { padding: 6px 0; }
 .numbers input[type=number] { width: 100%; min-width: 0; min-height: 30px; padding: 2px 4px 2px 6px; color: var(--ink); appearance: textfield; }
 .numbers input::-webkit-inner-spin-button { display: none; }
 
+#clothes-slots { margin-right: 8px; }
+
+/* ---- the menu and the explanations ---- */
+#menu { position: fixed; z-index: 20; min-width: 200px; max-height: calc(100vh - 12px); overflow: auto; padding: 4px; border: 1px solid var(--seam); border-radius: 3px; outline: 0; background: var(--paper); box-shadow: 0 10px 24px #0005; }
+#menu button { display: flex; align-items: center; gap: 24px; width: 100%; min-height: 28px; padding: 3px 10px 3px 26px; border: 0; border-radius: 2px; background: none; font-weight: 400; text-align: left; }
+#menu button:is(:hover, :focus):enabled { outline: 0; background: var(--table); }
+#menu button:active { translate: none; }
+#menu span { flex: 1; }
+#menu [aria-checked=true] span::before { content: '✓'; position: absolute; translate: -17px 0; color: var(--pick); font-weight: 700; }
+#menu kbd { color: var(--pencil); font: 12px 'Segoe UI', sans-serif; }
+#menu hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--seam); }
+#note { position: fixed; z-index: 30; max-width: 260px; padding: 5px 9px; border-radius: 3px; background: #e9f0ec; color: #14201c; font-size: 12.5px; font-weight: 600; line-height: 1.35; box-shadow: 0 3px 10px #0005; pointer-events: none; }
+
 /* ---- questions ---- */
 dialog { width: min(480px, 92vw); padding: 0; border: 0; border-top: 8px solid var(--tape); border-radius: 0 0 4px 4px; background: var(--paper); color: inherit; box-shadow: 0 20px 60px #0007; }
 dialog::backdrop { background: #06130fb0; }
 dialog form { display: grid; gap: 14px; padding: 20px 22px; }
 dialog p { overflow-wrap: anywhere; }
+.roll { max-height: 34vh; overflow: auto; }
 code { padding: 1px 4px; border-radius: 2px; background: var(--table); font: 13px Consolas, monospace; }
 .runners dt { font-weight: 600; }
 .runners dd + dt { margin-top: 8px; }
 dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.roll { max-height: 34vh; overflow: auto; }
-.roll .tick { align-items: center; }
-.roll .tick input { translate: none; }
-.roll canvas { flex: none; width: 40px; height: 40px; }
 
 @media (width < 1180px) {
   .studio { grid-template-columns: minmax(300px, 1fr) 262px; }

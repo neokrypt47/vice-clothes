@@ -81,20 +81,24 @@ Otherwise nothing is changed. The signature is the `.sig` file of a release (Ed2
 | **Your clothes** | The pieces that the game of your target has the next time you play |
 | **Archive** | Your saved outfits. They are only in the game once you add them |
 
-- **Add files** in the archive takes `.asi` and `.clothing` files, also from others. You can drop them on the window, too. Pieces from one
-  file stay together under its name, and **Add all to game** takes the whole set.
+- **Add files** in the archive takes `.asi` and `.clothing` files, also from others. You can drop them on the window, too.
 - **Add to game** copies a piece to your clothes. It is marked **In game** then. **Take out** removes it from the game again, and it
   stays in the archive.
 - **Archive** on a piece in your clothes takes it out of the game and keeps it.
+- **Several at once:** tick the box in the corner of each piece, or **Select all**. Above the pieces you can then export, archive, add or
+  delete all that are selected. A right click on one of them offers the same.
 - **Archive**, when a new piece is ready, saves it without adding it to the game.
 
 The archive is the same for all targets.
+
+A game has 60 **slots**, and the top of **Your clothes** shows how many are used. A piece takes one, and one for men and women takes
+two. The archive has no limit, because the game does not load it. It is in `%LOCALAPPDATA%\Vice Clothes\library`.
 
 ### Demo outfits
 
 [Harbor](../../../releases/download/v1.2.0/Harbor.clothing) and [Midnight](../../../releases/download/v1.2.0/Midnight.clothing) are two sets with one
 piece for every blank ([picture](screenshots/demo-outfits.png)). Download one, drop it on the **Archive** page, and choose **Add to game**
-on single pieces or **Add all to game** for the set. A whole set takes a few minutes and 39 of the 60 places, so only one set fits at a time.
+on single pieces, or **Select all** and **Add to game** for the set. A whole set takes a few minutes and 39 of the 60 places, so only one set fits at a time.
 
 ## Make a piece
 
@@ -116,17 +120,19 @@ A design is made of layers, as in an emblem editor. Add as many as you like, and
 
 - **Shapes:** over a hundred, from squares, stars and shields to arrows, badges and symbols, with a search.
 - **Letters:** letters and numbers one by one, or a whole text with **Add text**, in many fonts. **Spacing** and **Bend** set them wider or in an arc.
-- **Textures:** stripes, camouflage, carbon, knit and more. They fill what is selected.
-- **Add picture:** PNG, JPEG, WebP, GIF, BMP and AVIF. You can paste one with Ctrl+V, or drop a file on the window. **Remove
+- **Textures:** stripes, camouflage, carbon, knit and more. **Fill** says what: the selected **Layer**, the whole **Section**
+  that is open, such as the front or a sleeve, or the whole **Garment**. The fill of a section lies below all its layers.
+- **Add picture:** PNG, JPEG, WebP, GIF, BMP and AVIF. You can also **Paste** a copied one, or drop a file on the window. **Remove
   background** takes away a background of one color. About 1000 × 1000 pixels look best.
 
-**Color** is plain, a fade, a glow or a texture. Each layer can have an outline and be see-through, and **Cut out what is below** uses it as a
+**Color** is plain, a fade, a glow or a texture. Each layer can have an outline and be see-through, and **Cut layer** uses it as a
 hole in the layers under it.
 
 ### Layers
 
 Drag a row to put it above or below others. The eye hides a layer, the lock keeps it from being moved. Select several with Shift, or drag a
-frame around them, and **Group** keeps them together.
+frame around them, and **Group** keeps them together. The right mouse
+button opens a menu for a layer, the print or a texture.
 
 | Key | What it does |
 | --- | --- |
@@ -147,8 +153,9 @@ The program measures each garment, so sizes and distances are in centimeters on 
 - **Places** such as **Chest**, **Left chest**, **Name**, **Number**, **Thigh** or **Down the sleeve** put the selection there in a fitting size. Every garment has
   its own. Left and right are those of the person who wears it.
 - The dashed line is the middle of the garment. With **Snap** on, layers hold at it, at the edges of the cloth and at each other.
-- The buttons for left, middle, right, top and bottom use the cloth, the whole print, or what is selected.
-- **Mirror to the other side** makes a copy with the same distance from the middle. **Copy to…** puts it on another part, for example from one
+- **Align to** says what the buttons for left, middle, right, top and bottom use: the **Garment**, the whole **Print area**, or the
+  **Selection**.
+- **Mirror** makes a copy with the same distance from the middle. **Copy to…** puts it on another part, for example from one
   sleeve to the other.
 - Some garments pull their print in one direction. What you add is made higher or lower for that, so that a circle stays round.
 
@@ -166,7 +173,7 @@ have different prints, tick **Men and women have different prints**.
 A **blank** has no print of the game on it, and the whole garment is yours. There is one for every type of clothing, and for some types
 two or three. **White** and **Black** are the color of the lining and the small parts that cannot be printed.
 
-- **Pattern:** one color, stripes, hoops, diagonal stripes, checks or your own picture.
+- **Pattern:** one color, stripes, hoops, diagonal stripes, checks, a texture or your own picture.
 - **Colors:** up to 12 bands, each with its own width in centimeters. **Move** shifts the pattern.
 - **Collar, sleeve ends and sleeves** can have one color each. **Strip behind the sleeves** hides where the pattern of the sleeves and the
   body meet. Only what the garment has is there to choose.
@@ -217,19 +224,19 @@ Choose **Add to game**. This takes up to a minute, and the line below the bar sa
 
 **Edit** opens a piece again with everything you did. It stays the same item, so a piece you bought stays bought.
 
-**Remove** takes it out of the shops and the wardrobe and deletes its design. Before that, put on something else in the game and save. If
+**Delete** takes it out of the shops and the wardrobe and deletes its design. Before that, put on something else in the game and save. If
 you may want it again, choose **Archive** instead.
 
 ## Export and import
 
 ![The export window](screenshots/export.png)
 
-**Export** is on each piece. **Export several** puts more than one in the same file.
+**Export** is on each piece. To put more than one in the same file, select them first.
 
 | File | For | How to use it |
 | --- | --- | --- |
-| `.asi` | Playing, without this program | Put it in the `plugins` folder your game runs with. In LarpMoreBetter it is `bin\plugins` |
-| `.clothing` | Changing the pieces, a backup, another PC | **Import** it in Vice Clothes |
+| **Standalone mod** (`.asi`) | Playing. It has everything in it and works without this program | Put it in the `plugins` folder your game runs with. In LarpMoreBetter it is `bin\plugins` |
+| **Editable file** (`.clothing`) | Changing the pieces, a backup, another PC. Only this program opens it | **Import** it in Vice Clothes |
 
 **Import** takes both kinds and puts them in the game of your target. In the archive, **Add files** only keeps them. If a piece is there already, you choose: replace it, or keep both.
 
@@ -282,4 +289,4 @@ In the folder of the target (`bin` in LarpMoreBetter) your clothes are:
 - three tables below `mods\platform`
 - `plugins\CustomClothes.asi`, which puts them in the shops
 
-To remove everything, use **Remove** on each piece, then delete `plugins\CustomClothes.asi`, `Vice Clothes.exe` and the data folder.
+To remove everything, use **Select all** and **Delete**, then delete `plugins\CustomClothes.asi`, `Vice Clothes.exe` and the data folder.

@@ -1,5 +1,19 @@
 # Changes
 
+## 1.4.0
+
+- **Paste pictures:** with Ctrl+V on any step, or with the new **Paste** button
+- **A menu on the right mouse button** for layers, the print, textures and your clothes
+- **Textures fill** a layer, a whole section such as a sleeve, or the whole garment
+- **Slots:** the page shows how many of the game's 60 are used, and each piece says what it takes. A piece that does not fit cannot be
+  added. The archive has no limit.
+- **Select several pieces** with the box in their corner, to export, archive, add or delete them together
+- **The archive is one gallery** again, no longer a row for each file
+- **Font previews:** each font in the list is shown in its own letters
+- **Clearer export:** a **standalone mod** (`.asi`) or an **editable file** (`.clothing`)
+- **Tooltips** on buttons and settings
+- Clearer names: **Align to** Garment, Print area or Selection, and **Cut layer**
+
 ## 1.3.0
 
 - **Vice Clothes updates itself.** When there is a new version, a button on the left gets it from this page and starts it again.

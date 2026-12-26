@@ -1,10 +1,11 @@
 // The markup of the page. What happens in it is in editor.ts.
 import {
-  findColor, hasBoth, lacking, lead, people, pickGarments, sectionsFor, second, shownOn, storeId, storeName, storesWith, storeText, usable, 
+  findColor, hasBoth, lacking, lead, people, pickGarments, sectionsFor, second, shownOn, slots, slotsOf, storeId, storeName, storesWith, storeText, usable, 
   type Catalog, type ClothesList, type Draft, type Garment, type GarmentColor, type GarmentFilter, type Piece, type Step, type Store, type Who,
 } from './clothes.ts'
 import { choices, safe } from './kit.ts'
 import { renderStudio, type Print, type Studio } from './studio-view.ts'
+import { textures } from './textures.ts'
 import { moreBands, ownColors, patternNames, readShirt, type Pattern } from './shirt.ts'
 
 export interface Page {
@@ -12,6 +13,8 @@ export interface Page {
   /** The pieces that no game has. */
   library?: ClothesList
   view: 'clothes' | 'library'
+  /** The pieces that are selected, by their id. */
+  chosen?: ReadonlySet<string>
   catalog?: Catalog
   problem: string
   /** What runs, while there is nothing else to show. */
@@ -40,8 +43,9 @@ const list = (key: string, name: string, now: string, all: [string, string][], m
   `<select id="clothes-${key}" data-clothes="${key}" aria-label="${safe(name)}"${more}>${choices(all, now)}</select>`
 
 /** A few choices side by side, of which one is taken. */
-const oneOf = (what: string, name: string, all: [string, string][], now: string, group = what, more = '') => `<fieldset class="one-of" aria-label="${safe(name)}">
-  ${all.map(([value, text]) => `<label><input type="radio" name="${group}" id="clothes-${group}-${value}" data-do="${what}" data-id="${value}"${more}${value === now ? ' checked' : ''}>${safe(text)}</label>`).join('')}</fieldset>`
+const about = (tip?: string) => tip ? ` title="${safe(tip)}"` : ''
+const oneOf = (what: string, name: string, all: [value: string, text: string, tip?: string][], now: string, group = what, more = '') => `<fieldset class="one-of" aria-label="${safe(name)}">
+  ${all.map(([value, text, tip]) => `<label${about(tip)}><input type="radio" name="${group}" id="clothes-${group}-${value}" data-do="${what}" data-id="${value}"${more}${value === now ? ' checked' : ''}>${safe(text)}</label>`).join('')}</fieldset>`
 
 const half = (value: number) => Math.round(value * 2) / 2
 /** The number behind it has to come right after the slider: it follows it. */
@@ -56,44 +60,77 @@ const tick = (key: string, name: string, yes: boolean, more = '', type = 'checkb
 
 // ---- the pieces that are there ----
 
+const count = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}`
+
+/** How full the game is. */
+function meter(list: Pick<ClothesList, 'pieces' | 'limit' | 'shelf'>): string {
+  if (list.shelf) return ''
+  const { used, limit } = slots(list)
+  return `<span id="slots" class="tip" title="A piece for men and women uses 2">${used}/${limit} slots used</span>`
+}
+/** Why these do not fit in the game. Empty: they do. */
+function tooMany(list: ClothesList | undefined, bases: Piece['base'][], without = ''): string {
+  if (!list || list.shelf) return ''
+  const { free } = slots(list, without)
+  const need = bases.reduce((sum, base) => sum + slotsOf(base), 0)
+  return need > free ? `Needs ${count(need, 'slot')}, ${free} free` : ''
+}
+/** What the draft takes of the game's room, for the foot of the page. */
+export function renderSlots(list: ClothesList | undefined, draft: Draft): string {
+  if (!list || list.shelf || draft.library || !slotsOf(draft.base)) return ''
+  const full = tooMany(list, [draft.base], draft.id)
+  return full ? `<b class="bad" title="Take a piece out of the game first, or choose Archive">${full}</b>` : `<span title="Slots this piece uses">${count(slotsOf(draft.base), 'slot')}</span>`
+}
+/** Whether the draft fits in the game. */
+export const fits = (list: ClothesList | undefined, draft: Draft) => !!draft.library || !tooMany(list, [draft.base], draft.id)
+
 const nameOfShelf = (catalog: Catalog, piece: Piece) => catalog.sections.find(section => section.id === piece.section)?.name ?? ''
 
-function card(piece: Piece, catalog: Catalog, buttons: (about: (verb: string) => string) => string, mark = ''): string {
+function card(piece: Piece, catalog: Catalog, { chosen, locked }: Page, buttons: (about: (verb: string) => string) => string, mark = ''): string {
   const { id, name, price, base } = piece
-  const who = !base.m ? people.f : base.f ? 'Men and women' : people.m
-  return `<li class="piece">
+  const who = `${!base.m ? people.f : base.f ? 'Men and women' : people.m}`
+  return `<li class="piece"><label class="choose" title="Select"><input type="checkbox" data-choose="${safe(id)}" aria-label="${safe(`Select ${name}`)}"${chosen?.has(id) ? ' checked' : ''}${off(locked)}></label>
     <canvas class="mat" width="240" height="240" data-thumb="${safe(id)}" role="img" aria-label="${safe(name)}"></canvas>
     <h2>${safe(name)}</h2><b class="price">$${safe(price.toLocaleString('en-US'))}</b>
-    <p>${safe([nameOfShelf(catalog, piece), who].filter(Boolean).join(' · '))}<br>${mark ? `<mark>${safe(mark)}</mark>` : safe(storeText(catalog, piece))}</p>
+    <p>${safe([nameOfShelf(catalog, piece), who, count(slotsOf(base), 'slot').replace(' ', '\u00a0')].filter(Boolean).join(' · '))}<br>${mark ? `<mark>${safe(mark)}</mark>` : safe(storeText(catalog, piece))}</p>
     <div class="row">${buttons(verb => ` data-id="${safe(id)}" aria-label="${safe(`${verb} ${name}`)}"`)}</div>
   </li>`
 }
 
 const headsUp = (text: string | null | undefined) => text ? `<p class="heads-up" role="status">${safe(text)}</p>` : ''
 
-function wardrobe(page: Page, catalog: Catalog, { pieces, problem, note, shelf }: ClothesList): string {
+function wardrobe(page: Page, catalog: Catalog, { pieces, problem, note, shelf, limit }: ClothesList): string {
   const locked = page.locked || !!problem
-  const buttons = (about: (verb: string) => string) => `${does('edit', 'Edit', about('Edit') + off(locked))}${does('export', 'Export', about('Export') + off(page.locked), 'plain')}
-    ${shelf ? '' : does('put-away', 'Archive', `${about('Archive')} title="Takes it out of the game and keeps it"${off(locked)}`, 'plain')}${does('remove', 'Remove', about('Remove') + off(locked), 'plain')}`
+  const buttons = (about: (verb: string) => string) => `${does('edit', 'Edit', about('Edit') + off(locked))}${does('export', 'Export', `${about('Export')} title="Save as file"${off(page.locked)}`, 'plain')}
+    ${shelf ? '' : does('put-away', 'Archive', `${about('Archive')} title="Move to archive"${off(locked)}`, 'plain')}${does('remove', 'Delete', `${about('Delete')} title="Delete piece and design"${off(locked)}`, 'plain')}`
   return `<header class="top"><h1>Your clothes</h1>
-      ${does('import', 'Import', ` id="clothes-import"${off(locked)}`)}${pieces.length > 1 ? does('export-all', 'Export several', ` id="clothes-export-all"${off(page.locked)}`) : ''}
-      <p>${safe((shelf ? 'Not in a game. Export them to use them.' : 'Changes show the next time you play.'))}</p></header>
+      ${does('import', 'Import', ` id="clothes-import" title="Add .clothing or .asi files"${off(locked)}`)}
+      <p>${safe((shelf ? 'Not in a game. Export them to use them.' : 'Changes show the next time you play.'))}</p>${meter({ pieces, shelf, limit })}</header>
     ${headsUp(problem || note)}
-    ${pieces.length ? `<ul class="pieces">${pieces.map(piece => card(piece, catalog, buttons)).join('')}</ul>`
+    ${pieces.length ? `${chosenBar(page)}<ul class="pieces">${pieces.map(piece => card(piece, catalog, page, buttons)).join('')}</ul>`
       : `<div class="mat blank"><p>No clothes yet.</p>
         ${does('new', 'New piece', off(locked), 'go')}</div>`}`
 }
 
-/** The pieces that came in one file, or are the user's own. */
-interface Batch { name: string; pieces: Piece[] }
-export function batches({ pieces, from = {} }: ClothesList): Batch[] {
-  const made = new Map<string, Piece[]>()
-  for (const piece of pieces) {
-    const name = Object.hasOwn(from, piece.id) ? from[piece.id] : ''
-    made.set(name, [...made.get(name) ?? [], piece])
+/** What is selected, and what can be done with it. */
+export function renderChosen({ list, library, view, locked, chosen }: Page): string {
+  const inLibrary = view === 'library'
+  const here = inLibrary ? library : list
+  const some = here?.pieces.filter(piece => chosen?.has(piece.id)) ?? []
+  const closed = off(locked || !!here?.problem)
+  let moves = ''
+  if (list && !list.shelf && some.length) {
+    const stuck = off(locked || !!library?.problem || !!list.problem)
+    const worn = new Set(list.pieces.map(piece => piece.id))
+    const fresh = some.filter(piece => !worn.has(piece.id))
+    const full = tooMany(list, fresh.map(piece => piece.base))
+    moves = !inLibrary ? does('away-some', 'Archive', ` title="Move to archive"${stuck}`)
+      : `${fresh.length ? does('in-some', 'Add to game', `${full && ` title="${full}"`}${stuck || off(!!full)}`, 'go') : ''}${fresh.length < some.length ? does('away-some', 'Take out', ` title="Remove from game, keep in archive"${stuck}`) : ''}`
   }
-  return [...made].map(([name, pieces]) => ({ name, pieces })).sort((a, b) => a.name ? b.name ? a.name.localeCompare(b.name) : 1 : -1)
+  return `<label class="tick"><input type="checkbox" id="choose-all" data-choose=""${some.length && some.length === here?.pieces.length ? ' checked' : ''}${off(locked)}><span role="status">${some.length ? `${count(some.length, 'piece')} selected` : 'Select all'}</span></label>
+    ${some.length ? `${moves}${does('export-some', 'Export', ` title="Save as file"${off(locked)}`)}${does('remove-some', 'Delete', ` title="Delete pieces and designs"${closed}`)}` : ''}`
 }
+const chosenBar = (page: Page) => `<div id="chosen">${renderChosen(page)}</div>`
 
 function shelves(page: Page, catalog: Catalog, library: ClothesList): string {
   const { list, locked: busy } = page
@@ -104,32 +141,28 @@ function shelves(page: Page, catalog: Catalog, library: ClothesList): string {
   const closed = busy || !!list?.problem
   const show = (piece: Piece) => {
     const on = worn.has(piece.id)
-    return card(piece, catalog, about => `${!game ? '' : on ? does('put-away', 'Take out', about('Take out of the game:') + off(closed)) : does('put-in', 'Add to game', about('Add to game:') + off(closed), 'go')}
-      ${on ? '' : does('edit', 'Edit', about('Edit') + off(locked), game ? 'plain' : '')}${does('export', 'Export', about('Export') + off(busy), 'plain')}${does('remove', 'Remove', about('Remove') + off(locked), 'plain')}`, on ? 'In game' : '')
+    const full = game && !on ? tooMany(list, [piece.base]) : ''
+    return card(piece, catalog, page, about => `${!game ? '' : on ? does('put-away', 'Take out', `${about('Take out of the game:')} title="Remove from game, keep in archive"${off(closed)}`) : does('put-in', 'Add to game', `${about('Add to game:')}${full && ` title="${full}"`}${off(closed || !!full)}`, 'go')}
+      ${on ? '' : does('edit', 'Edit', about('Edit') + off(locked), game ? 'plain' : '')}${does('export', 'Export', `${about('Export')} title="Save as file"${off(busy)}`, 'plain')}${does('remove', 'Delete', `${about('Delete')} title="Delete piece and design"${off(locked)}`, 'plain')}`, on ? 'In game' : '')
   }
-  const all = batches(library)
-  return `<header class="top"><h1>Archive</h1>${does('import', 'Add files', ` id="clothes-import"${off(locked)}`)}${library.pieces.length > 1 ? does('export-all', 'Export several', ` id="clothes-export-all"${off(busy)}`) : ''}
+  return `<header class="top"><h1>Archive</h1>${does('import', 'Add files', ` id="clothes-import"${off(locked)}`)}
       <p>${safe(game ? 'Your saved outfits.' : 'Your saved outfits. Choose a target to add them to a game.')}</p></header>
     ${headsUp(library.problem)}
-    ${all.map(({ name, pieces }, i) => {
-      const out = pieces.filter(piece => !worn.has(piece.id)).length
-      return `<section class="batch">${all.length > 1 || name ? `<header class="row"><h2 class="grow">${safe(name || 'Yours')} <small>${pieces.length}</small></h2>${game && pieces.length > 1 && out ? does('put-all', out === pieces.length ? 'Add all to game' : `Add ${out} more to game`, ` data-id="${i}"${off(closed)}`) : ''}</header>` : ''}
-        <ul class="pieces">${pieces.map(show).join('')}</ul></section>`
-    }).join('') || `<div class="mat blank"><p>The archive is empty.</p><p>Drop .clothing or .asi files here.</p>
+    ${library.pieces.length ? `${chosenBar(page)}<ul class="pieces">${library.pieces.map(show).join('')}</ul>`
+      : `<div class="mat blank"><p>The archive is empty.</p><p>Drop .clothing or .asi files here.</p>
         ${does('import', 'Add files', off(locked), 'go')}</div>`}`
 }
 
-/** Which pieces go into one file, and what kind of file it is. */
-export function renderExport(pieces: Piece[], chosen: string[]): string {
-  const option = (input: string, name: string, below = '', before = '') => `<label class="tick"><input ${input}>${before}<span>${safe(name)}${below && `<small>${safe(below)}</small>`}</span></label>`
-  return `<h2 id="question">Export</h2>
-    <fieldset class="group"><legend>Pieces</legend>
-      ${pieces.length > 1 ? option(`type="checkbox" name="all"${chosen.length === pieces.length ? ' checked' : ''}`, `All ${pieces.length}`) : ''}
-      <div class="roll">${pieces.map(({ id, name, thumb }) => option(`type="checkbox" name="piece" value="${safe(id)}"${chosen.includes(id) ? ' checked' : ''}`, name, '',
-        thumb ? '<canvas class="mat" width="80" height="80" aria-hidden="true"></canvas>' : '')).join('')}</div></fieldset>
-    <fieldset class="group"><legend>File</legend>
-      ${option('type="radio" name="kind" value="asi" checked', 'For playing (.asi)', 'Goes in the plugins folder. Needs VISE 0.9.10 or newer.')}
-      ${option('type="radio" name="kind" value="clothing"', 'For changing (.clothing)', 'To open in Vice Clothes on another PC.')}</fieldset>
+/** What kind of file the pieces go into. */
+export function renderExport(pieces: Piece[], limit = 60): string {
+  const option = (kind: string, name: string, below: string, more: string) => `<label class="tick"><input type="radio" name="kind" value="${kind}"${more}><span>${safe(name)}<small>${safe(below)}</small></span></label>`
+  // A game would not take it.
+  const need = pieces.reduce((sum, piece) => sum + slotsOf(piece.base), 0)
+  const full = need > limit
+  return `<h2 id="question">${safe(`Export ${pieces.length === 1 ? pieces[0].name : count(pieces.length, 'piece')}`)}</h2>
+    <fieldset class="group">
+      ${option('asi', 'Standalone mod (.asi)', full ? `Too many pieces: ${need} slots, and a game has ${limit}.` : 'Works without Vice Clothes. Put it in the plugins folder. Needs VISE 0.9.10 or newer.', full ? ' disabled' : ' checked')}
+      ${option('clothing', 'Editable file (.clothing)', 'Only opens in Vice Clothes. For backups and other PCs.', full ? ' checked' : '')}</fieldset>
     <footer><button value="" formnovalidate>Cancel</button><button value="export" class="go" autofocus>Export</button></footer>`
 }
 
@@ -141,7 +174,6 @@ export function renderGarments(catalog: Catalog, filter: GarmentFilter, shown: n
   const others = here.length || filter.type === 'all' || !filter.query.trim() ? [] : pickGarments(catalog, { ...filter, type: 'all' })
   const found = here.length ? here : others
   if (!found.length) return '<p class="mat blank">No garment has this name.</p>'
-  const count = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}`
   return `<p class="tip">${count(found.length, 'garment')}${others.length ? ' of other types' : ''}</p>
     <div class="garments">${found.slice(0, shown).map(garment => {
       const [first] = garment.colors
@@ -175,7 +207,7 @@ function garmentStep(page: Page, garment: Garment, draft: Draft, now: GarmentCol
 }
 
 /** Kinds that need no more than one color. */
-const single = ({ kind }: Pattern) => ['plain', 'picture', 'sheet'].includes(kind)
+const single = ({ kind }: Pattern) => ['plain', 'texture', 'picture', 'sheet'].includes(kind)
 
 function band(pattern: Pattern, index: number): string {
   const { kind, bands } = pattern
@@ -191,13 +223,14 @@ const ONE_COLOR = { collar: 'Collar in one color', cuffs: 'Sleeve ends in one co
 
 function patternPart(pattern: Pattern, can: ReturnType<typeof ownColors>): string {
   const { kind, bands } = pattern
-  const count = single(pattern) ? 1 : bands.length
+  const count = kind === 'texture' ? 2 : single(pattern) ? 1 : bands.length
   const parts = kind === 'sheet' ? [] : (Object.keys(ONE_COLOR) as (keyof typeof ONE_COLOR)[]).filter(key => can[key])
   return `<h3>Pattern</h3>${list('kind', 'Pattern', kind, Object.entries(patternNames))}
     ${kind === 'picture' ? `<div class="row">${does('tile', pattern.src ? 'Choose another picture' : 'Choose picture')}${tip('Repeats over the garment.')}</div>${slider('tile-size', 'Width', pattern.size, [2, 110], ' cm')}` : ''}
+    ${kind === 'texture' ? `${list('texture', 'Texture', pattern.texture ?? '', textures)}${slider('tile-size', 'Size', pattern.size, [2, 110], ' cm')}${slider('way', 'Turn', pattern.way ?? 0, [0, 360], '°')}` : ''}
     ${Array.from({ length: count }, (_, i) => band(pattern, i)).join('')}
-    ${count > 1 && moreBands(pattern) ? `<div class="row">${does('band-add', 'Add color')}</div>` : ''}
-    ${kind === 'plain' || kind === 'sheet' ? '' : slider('shift', 'Move', pattern.shift, [-40, 40], ' cm')}
+    ${count > 1 && !single(pattern) && moreBands(pattern) ? `<div class="row">${does('band-add', 'Add color')}</div>` : ''}
+    ${kind === 'plain' || kind === 'texture' || kind === 'sheet' ? '' : slider('shift', 'Move', pattern.shift, [-40, 40], ' cm')}
     ${parts.map(key => `<div class="row">${tick(`own-${key}`, ONE_COLOR[key], !!pattern[key])}${pattern[key] ? `<input type="color" value="${safe(pattern[key])}" data-clothes="part-${key}" aria-label="${ONE_COLOR[key]}">` : ''}</div>`).join('')}`
 }
 
@@ -207,7 +240,7 @@ function paintPart({ kind, sheets }: Pattern, on: Who[], who: Who): string {
     : sheets?.m && sheets.f ? 'Men and women have separate templates.'
       : `${people[who]}’s template. ${people[second(who)]} get it where the parts match.`
   return `<h3>Paint it yourself</h3>${tip('Save it flat, paint it in any program, load it back.')}
-    <div class="row">${does('template', 'Save template')}${does('painted', 'Load template')}</div>${tip(both)}`
+    <div class="row">${does('template', 'Save template', ' title="Save flat garment as PNG"')}${does('painted', 'Load template', ' title="Load painted PNG"')}</div>${tip(both)}`
 }
 
 /** On a blank, all of the cloth can be changed. */
@@ -238,7 +271,7 @@ function shopStep(catalog: Catalog, draft: Draft): string {
 
 // ---- all of it ----
 
-const STEPS: [Step, string][] = [['garment', 'Garment'], ['design', 'Design'], ['shop', 'In the shop']]
+const STEPS: [Step, string, string][] = [['garment', 'Garment', 'Choose type, color and pattern'], ['design', 'Design', 'Add pictures, shapes, letters and textures'], ['shop', 'In the shop', 'Set name, price and stores']]
 
 function stage(page: Page, on: Who[]): string {
   return `<aside class="stage"><div class="mat"><canvas width="560" height="560" id="clothes-worn" tabindex="0" aria-label="Your piece. Turn it with the arrow keys or by dragging."></canvas></div>
@@ -264,10 +297,11 @@ function bench(page: Page, catalog: Catalog, draft: Draft): string {
   const inside = step === 'design' && studio && print ? renderStudio(studio, print, seen, shade.rgb)
     : `<div class="bench${on.length ? '' : ' bare'}">${seen}<div class="steps">${step === 'shop' ? shopStep(catalog, draft) : garmentStep(page, garment, draft, shade)}</div></div>`
   const shelf = !!page.list?.shelf
+  const full = !fits(page.list, draft)
   const save = draft.id ? 'Save' : shelf ? 'Create' : 'Add to game'
   return `<header class="top ways"><h1>${safe(name)}</h1>${oneOf('step', 'What to work on', STEPS, step)}</header>${inside}
-    <footer class="finish"><p id="clothes-missing">${page.locked ? '' : renderMissing(catalog, draft, step)}</p>
-      ${does('discard', 'Discard', off(page.locked), 'plain')}${draft.id || shelf ? '' : does('save-library', 'Archive', ` data-save${off(page.locked || wrong)}`)}${does('save', save, ` id="clothes-save" data-save${off(page.locked || wrong)}`, 'go')}</footer>`
+    <footer class="finish"><p id="clothes-missing">${page.locked ? '' : renderMissing(catalog, draft, step)}</p><span id="clothes-slots" class="tip">${renderSlots(page.list, draft)}</span>
+      ${does('discard', 'Discard', ` title="Discard changes"${off(page.locked)}`, 'plain')}${draft.id || shelf ? '' : does('save-library', 'Archive', ` title="Save without adding to game" data-save${off(page.locked || wrong)}`)}${does('save', save, ` id="clothes-save" data-save${off(page.locked || wrong || full)}`, 'go')}</footer>`
 }
 
 export function renderPage(page: Page, editing: boolean): string {

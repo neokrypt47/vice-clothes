@@ -44,7 +44,8 @@ export interface Piece {
   tintedTile?: boolean
   thumb?: string | null
 }
-export interface ClothesList { ready: boolean; outdated?: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; from?: Record<string, string>; catalog: Catalog | null }
+/** `limit`: how many items one game can have. */
+export interface ClothesList { ready: boolean; limit?: number; outdated?: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; catalog: Catalog | null }
 
 export interface DraftArea {
   mode: Mode
@@ -109,6 +110,7 @@ export function sameLayout(a: GuideArea, b: GuideArea): boolean {
 
 /** Puts a picture where the other garment has its print, as large as it fits there. */
 export function moveItem(item: Item, from: Box, to: Box): Item {
+  if (item.base) return { ...item }
   const scale = Math.min((to[2] - to[0]) / (from[2] - from[0]), (to[3] - to[1]) / (from[3] - from[1]))
   const place = (value: number, i: 0 | 1) => (to[i] + to[i + 2]) / 2 + (value - (from[i] + from[i + 2]) / 2) * scale
   return { ...item, x: place(item.x, 0), y: place(item.y, 1), w: item.w * scale }
@@ -119,6 +121,14 @@ export function secondItems(area: DraftArea, a: GuideArea, b: GuideArea): Item[]
   if (area.other) return area.other
   if (sameLayout(a, b) || a.wide || b.wide) return null
   return area.items.map(item => moveItem(item, a.box, b.box))
+}
+
+/** How many of the game's places it takes: one for each person it is for. */
+export const slotsOf = (base: Pair<string>) => (base.m ? 1 : 0) + (base.f ? 1 : 0)
+/** The places of a game. `without`: a piece that does not count, because it is saved again. */
+export function slots({ pieces, limit = 60 }: Pick<ClothesList, 'pieces' | 'limit'>, without = ''): { used: number; free: number; limit: number } {
+  const used = pieces.reduce((sum, piece) => sum + (piece.id === without ? 0 : slotsOf(piece.base)), 0)
+  return { used, free: Math.max(0, limit - used), limit }
 }
 
 /** Whether anything of it is seen. */

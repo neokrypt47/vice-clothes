@@ -39,6 +39,8 @@ const PACK: &str = "mods/clothes/pack.txt";
 const SIDE: usize = 1024;
 /// VISE keeps 64 added items for the next start, and most pieces are two.
 const MAX_ITEMS: usize = 60;
+/// Pieces in one file. The archive has no limit, so a file from it can have more than one game takes.
+const MAX_PACKED: usize = 5000;
 /// Makes the shop items from `LIST`.
 const PLUGIN: &str = "CustomClothes.asi";
 /// The start of the names of folders for work, among Windows' other temporary ones.
@@ -153,6 +155,8 @@ pub struct Clothes {
     /// The pieces are only kept here.
     pub shelf: bool,
     pub pieces: Vec<Piece>,
+    /// How many items one game can have.
+    pub limit: usize,
     /// For the library: the file each piece came with, by the piece's id.
     pub from: BTreeMap<String, String>,
     pub catalog: Option<Box<RawValue>>,
@@ -1467,6 +1471,7 @@ fn list(place: &Place, with_catalog: bool) -> Result<Clothes> {
         shelf: place.shelf,
         from: sources(place)?,
         pieces,
+        limit: MAX_ITEMS,
         catalog: if with_catalog && ready { Some(serde_json::from_slice(&fs::read(tools.join("catalog.json"))?)?) } else { None },
     })
 }
@@ -1617,7 +1622,7 @@ fn unpack(from: &Path) -> Result<Vec<Packet>> {
     let contents: Contents = serde_json::from_slice(&read("clothing.json", 1 << 20)?.context(NOT_OURS)?).context(NOT_OURS)?;
     ensure!(contents.format == FORMAT, NOT_OURS);
     ensure!(contents.version == 1, "This file is from a newer version of Vice Clothes.");
-    ensure!((1..=MAX_ITEMS).contains(&contents.pieces.len()), NOT_OURS);
+    ensure!((1..=MAX_PACKED).contains(&contents.pieces.len()), NOT_OURS);
     let source = from.file_stem().unwrap_or_default().to_string_lossy();
     let source = source.strip_prefix("Clothes - ").unwrap_or(&source).to_owned();
     contents.pieces.iter().map(|id| {

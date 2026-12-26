@@ -87,7 +87,7 @@ fn main() {
         .setup(|app| {
             tools::connect(app.handle());
             for window in &app.config().app.windows {
-                WebviewWindowBuilder::from_config(app, window)?.data_directory(data()?.join("webview")).build()?;
+                WebviewWindowBuilder::from_config(app, window)?.data_directory(data()?.join("webview")).enable_clipboard_access().build()?;
             }
             Ok(())
         })

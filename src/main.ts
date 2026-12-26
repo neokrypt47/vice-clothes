@@ -4,7 +4,8 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { act, connect, dropped, forget, leave, mount, now, page, refresh, repair, unsaved } from './editor.ts'
+import { act, connect, dropped, forget, leave, menu, mount, now, page, refresh, repair, unsaved } from './editor.ts'
+import { closeMenu, explain, openMenu } from './float.ts'
 import { ask, byId, choices, fail, hush, put, safe, say, work, type Folder } from './kit.ts'
 import './look.css'
 
@@ -51,14 +52,14 @@ function drawSide(): void {
   const update = box.tools.find(tool => tool.id === 'app' && tool.action)?.latest
   byId('side')!.innerHTML = `<p class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M14 6 4 12l4 9 5-3v16h14V18l5 3 4-9-10-6c-1 4-11 4-12 0z"/><path d="M20 13v19"/></svg>Vice<br>Clothes</p>
     <nav><button type="button" data-do="back"${on(!editing && view === 'clothes')}>Your clothes<span>${pieces || ''}</span></button>
-      <button type="button" data-do="library"${on(!editing && view === 'library')}>Archive<span>${library || ''}</span></button>
+      <button type="button" data-do="library" title="Show saved outfits"${on(!editing && view === 'library')}>Archive<span>${library || ''}</span></button>
       <button type="button" data-do="new" id="clothes-new"${on(editing)}${ready ? inert() : ' disabled'}>${draft ? 'Your draft' : 'New piece'}</button></nav>
     ${update ? `<button type="button" class="go" id="renew" data-get="app"${inert()}>Update to ${safe(update)}</button>` : ''}
-    <label for="place">Target</label><select id="place"${inert()}>${choices(folderChoices(), known.root)}</select>
-    <button type="button" class="plain" id="which">Which folder?</button>
+    <label for="place" title="Choose where your clothes go">Target</label><select id="place"${inert()}>${choices(folderChoices(), known.root)}</select>
+    <button type="button" class="plain" id="which" title="Find the right folder">Which folder?</button>
     <p id="where" title="${safe(root)}">${safe(root || 'Export only, no game.')}</p>
     ${game ? '' : `<button type="button" id="game"${inert()}>Choose the game’s folder</button>`}
-    <button type="button" id="tools" aria-expanded="${toolsOpen()}" aria-controls="tool-list">Tools${news && `<mark>${news}</mark>`}</button>`
+    <button type="button" id="tools" aria-expanded="${toolsOpen()}" aria-controls="tool-list" title="Update required tools">Tools${news && `<mark>${news}</mark>`}</button>`
   drawTools()
 }
 
@@ -112,6 +113,7 @@ function drawProgress({ text, percent, until }: Progress): void {
 // ---- the page ----
 
 function drawPage(): void {
+  closeMenu()
   const focused = document.activeElement?.id
   byId('page')!.innerHTML = page(running)
   drawSide()
@@ -274,7 +276,14 @@ addEventListener('change', ({ target }) => {
 // Something dropped on the window would open in place of the page.
 addEventListener('dragover', event => event.preventDefault())
 addEventListener('drop', event => event.preventDefault())
-addEventListener('contextmenu', event => { if (!(event.target as Element).matches('input')) event.preventDefault() })
+addEventListener('contextmenu', event => {
+  const target = event.target as Element
+  // Text fields have the menu of Windows.
+  if (target.matches('input:is([type=text], [type=search], [type=number])')) return
+  event.preventDefault()
+  if (!target.closest('#menu')) openMenu(event.clientX, event.clientY, menu(event), fail)
+})
+explain()
 // Loading the page again would lose the draft without a question.
 addEventListener('keydown', event => { if (event.key === 'F5' || (event.ctrlKey && event.key.toLowerCase() === 'r')) event.preventDefault() })
 // After a first start without internet it goes on by itself.

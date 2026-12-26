@@ -1,5 +1,8 @@
 // The blanks: patterns on their cut pieces, and how they look worn.
 
+import { dye, type Item } from './layers.ts'
+import { isTexture, textureTile } from './textures.ts'
+
 /** Left to right is x as seen from outside, down is y. In meters of cloth, 0 in the middle of the neck or sleeve. */
 export interface ShirtPart { name: 'front' | 'back' | 'left' | 'right' | 'collar' | 'other'; flat: number[]; box: [number, number, number, number] }
 /** The model of a garment as the catalog has it, numbers as base64. `chest`: a second place for each point, on the front and back seen straight on. `pair`: left and right have the same place on the sheet. */
@@ -30,7 +33,7 @@ export interface WornPrint { data: Uint8ClampedArray; width: number; height: num
 export const WHOLE = [1, 0, 0, 0, 1, 0]
 
 export interface Band { color: string; width: number }
-export type PatternKind = 'plain' | 'stripes' | 'hoops' | 'diagonal' | 'checks' | 'picture' | 'sheet'
+export type PatternKind = 'plain' | 'stripes' | 'hoops' | 'diagonal' | 'checks' | 'texture' | 'picture' | 'sheet'
 /** `color` is what the lining got from it. */
 export interface Painted { src: string; color?: string }
 
@@ -43,6 +46,9 @@ export interface Pattern {
   /** The picture that repeats, and its width in cm. */
   src?: string
   size: number
+  /** Or a texture in the first two colors, turned this far. */
+  texture?: string
+  way?: number
   /** Painted templates. Someone without one of their own gets the other one, cut to size. */
   sheets?: { m?: Painted; f?: Painted }
   /** One color for a part of the shirt, or empty for the pattern. */
@@ -54,7 +60,7 @@ export interface Pattern {
 }
 
 export const patternNames: Record<PatternKind, string> = {
-  plain: 'One color', stripes: 'Stripes', hoops: 'Hoops', diagonal: 'Diagonal stripes', checks: 'Checks', picture: 'My own picture', sheet: 'My painted template',
+  plain: 'One color', stripes: 'Stripes', hoops: 'Hoops', diagonal: 'Diagonal stripes', checks: 'Checks', texture: 'Texture', picture: 'My own picture', sheet: 'My painted template',
 }
 /** One color, and a second one for when it gets stripes. */
 export const newPattern = (color = '#f0f0f0'): Pattern => ({
@@ -216,6 +222,15 @@ function fillPattern(ctx: Ctx, pattern: Pattern, picture: ImageBitmap | null): v
   const over = 0.05
   switch (pattern.kind) {
     case 'plain': case 'sheet': return
+    case 'texture': {
+      if (!isTexture(pattern.texture)) return
+      const tile = textureTile(pattern.texture, bands[0]?.color ?? '#ffffff', bands[1]?.color ?? '#000000')
+      const made = ctx.createPattern(tile, 'repeat')!
+      made.setTransform(new DOMMatrix().rotate(pattern.way ?? 0).scale(Math.max(1, pattern.size) / tile.width))
+      ctx.fillStyle = made
+      ctx.fillRect(-REACH, -REACH, REACH * 2, REACH * 2)
+      return
+    }
     case 'picture': {
       if (!picture) return
       const width = Math.max(1, pattern.size)
@@ -484,10 +499,78 @@ export function drawSheet(shirt: Shirt, pattern: Pattern, picture: ImageBitmap |
       ctx.stroke()
     }
   }
-  // Not the color of a piece that happens to be next to it.
+  drawLining(ctx, shirt, pattern, side)
+  return canvas
+}
+/** Not the color of a piece that happens to be next to it. */
+function drawLining(ctx: Ctx, shirt: Shirt, pattern: Pattern, side: number): void {
   ctx.fillStyle = insideColor(shirt, pattern)
   for (const [u, v] of liningOf(shirt)) ctx.fillRect(u * side - side * 0.0015, v * side - side * 0.0015, side * 0.003, side * 0.003)
-  return canvas
+}
+
+/** What fills one part of a blank. `place` is that of its print, `others` those of prints on the same piece of cloth. */
+export interface PartFill { part: number; item: Item; place: number[]; others: number[][] }
+
+/** How many cm a print is wide and high on this part. */
+export function printCm(part: ShirtPart, place: number[]): [number, number] {
+  const [a, b, , d, e] = part.flat
+  const [p, q, r, s] = toSheet(place, 1)
+  return [Math.hypot(a * p + b * q, d * p + e * q) * 100, Math.hypot(a * r + b * s, d * r + e * s) * 100]
+}
+/** Where the middle of a print is on the sheet. */
+export function middleOn(place: number[], side: number): Point {
+  const [a, b, c, d, e, f] = toSheet(place, side)
+  return [(a + c) / 2 + e, (b + d) / 2 + f]
+}
+
+/** Puts the fills on a sheet, each on its own part of the garment only. */
+export function drawFills(ctx: Ctx, shirt: Shirt, pattern: Pattern, fills: PartFill[], side: number, newCanvas: NewCanvas): void {
+  for (const { part, item, place, others } of fills) {
+    if (!shirt.parts[part]) continue
+    const { canvas, ctx: own } = newCanvas(side)
+    const [x, y] = middleOn(place, side)
+    for (const other of others) {
+      // Two prints on one piece of cloth, such as front and back: each has the half that is nearer to it.
+      const [ox, oy] = middleOn(other, side)
+      const long = Math.hypot(ox - x, oy - y)
+      if (long < 1) continue
+      const [nx, ny, far] = [(ox - x) / long, (oy - y) / long, side * 3]
+      const [mx, my] = [(x + ox) / 2, (y + oy) / 2]
+      own.beginPath()
+      own.moveTo(mx - ny * far, my + nx * far)
+      own.lineTo(mx + ny * far, my - nx * far)
+      own.lineTo(mx + ny * far - nx * far, my - nx * far - ny * far)
+      own.lineTo(mx - ny * far - nx * far, my + nx * far - ny * far)
+      own.clip()
+    }
+    const [wide, high] = printCm(shirt.parts[part], place)
+    own.save()
+    own.transform(...toSheet(place, side))
+    own.translate(0.5, 0.5)
+    own.scale(1 / wide, 1 / high)
+    own.fillStyle = dye(own, item, wide, high)
+    own.fillRect(-REACH, -REACH, REACH * 2, REACH * 2)
+    own.restore()
+    let { mask } = cover(shirt, part, side, newCanvas)
+    const cuff = cuffsOf(shirt).get(part)
+    if (cuff) {
+      const { canvas: more, ctx: both } = newCanvas(side)
+      both.drawImage(mask, 0, 0)
+      outline(both, shirt, cuff, side)
+      both.lineWidth = side * 0.004
+      both.fill()
+      both.stroke()
+      mask = more
+    }
+    const { canvas: cut, ctx: only } = newCanvas(side)
+    only.drawImage(mask, 0, 0)
+    only.globalCompositeOperation = 'source-in'
+    only.drawImage(canvas, 0, 0)
+    ctx.globalAlpha = Math.max(0, Math.min(1, item.opacity ?? 1))
+    ctx.drawImage(cut, 0, 0)
+    ctx.globalAlpha = 1
+  }
+  if (fills.length) drawLining(ctx, shirt, pattern, side)
 }
 
 /** Pixels for a meter, so that it fits however it is turned. */

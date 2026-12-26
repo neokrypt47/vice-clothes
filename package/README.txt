@@ -32,7 +32,7 @@ Tools          installs and updates what the pieces need, from GitHub:
 Update to ...  gets a new version of this program, if there is one. It takes only
                updates signed with the key of Vice Clothes.
 Export         writes the pieces you tick to one file:
-                 .asi       for the game, everything in one file
+                 .asi       a standalone mod, works without Vice Clothes
                  .clothing  to change the pieces in another editor
 Import         puts the pieces of such files into the target.
 

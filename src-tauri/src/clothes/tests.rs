@@ -577,6 +577,26 @@ fn an_older_plugin_is_replaced_with_the_next_piece() {
 }
 
 #[test]
+fn the_library_has_room_for_more_than_a_game() {
+    let (one, two, three) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (from, library, other) = (shelf(one.path()), Place { library: true, ..shelf(two.path()) }, Place { library: true, ..shelf(three.path()) });
+    let id = save(&from, draft("Shirt", 10), DRAWN.into()).unwrap().id;
+    let many = (0..MAX_ITEMS + 10).map(|i| {
+        let mut packet = packets(&from.root, std::slice::from_ref(&id)).unwrap().remove(0);
+        packet.piece.id = format!("shirt_{i}");
+        packet
+    }).collect();
+    let ids: Vec<_> = bring(&library, many, true).unwrap().into_iter().map(|p| p.id).collect();
+    assert_eq!(ids.len(), MAX_ITEMS + 10);
+    save(&library, draft("One more", 40), DRAWN.into()).unwrap();
+    // All of them in one file, and back.
+    let file = one.path().join("all.clothing");
+    export(&library, &ids, &file).unwrap();
+    import(&other, &[file], false).unwrap();
+    assert_eq!(read_pieces(&other.root).unwrap().len(), MAX_ITEMS + 10);
+}
+
+#[test]
 fn the_library_keeps_pieces_that_are_not_in_the_folder() {
     let (one, two, three) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (from, place, library) = (shelf(one.path()), shelf(two.path()), Place { library: true, ..shelf(three.path()) });

@@ -3,11 +3,12 @@ import {
   align, corners, covers, edgesOf, fitInto, holdAt, middleOf, mirror, moveBy, scaleTo, sized, spread, turnTo, within, type Align, type Edges, type Hold, type Point,
 } from './arrange.ts'
 import { fonts, type DraftArea } from './clothes.ts'
+import type { Entry } from './float.ts'
 import { byId, fail } from './kit.ts'
-import { drawItems, measure, measured, tall, type Decode, type Fill, type Item } from './layers.ts'
+import { drawItems, lay, loose, measure, measured, tall, type Decode, type Fill, type Item } from './layers.ts'
 import { edgesAt, isCloth, lengths, pullOf, spotsOn, zoneOf, type Field, type Spot } from './layout.ts'
 import { shapeOf } from './shapes.ts'
-import { numbersOf, placeLabel, renderAlign, renderBar, renderLayers, renderPalette, renderShapes, renderTools, type Frame, type Print, type Studio, type Tab } from './studio-view.ts'
+import { numbersOf, placeLabel, renderAlign, renderBar, renderLayers, renderPalette, renderShapes, renderTools, type Frame, type Print, type Reach, type Studio, type Tab } from './studio-view.ts'
 import { textureTile } from './textures.ts'
 
 /** The garment below a print. */
@@ -36,6 +37,10 @@ export interface Host {
   below(ctx: CanvasRenderingContext2D, side: number): Promise<void>
   /** A color that is seen on this garment. */
   ink(): string
+  /** The color of the cloth. */
+  ground(): string
+  /** Fills all of a blank with a texture. */
+  fillAll(texture: string): void
   /** Where a new layer goes if the garment has no model. */
   box(): Edges
   /** Only what is around the layers is others now. */
@@ -44,6 +49,8 @@ export interface Host {
   changed(soon: boolean): void
   redraw(): void
   choosePicture(): void
+  /** Pastes what Windows has. False: there was nothing. */
+  paste(): Promise<boolean>
   decode: Decode
 }
 
@@ -55,6 +62,8 @@ let font = fonts[0]
 /** The color that was chosen last. */
 let ink = ''
 let picked: Item[] = []
+/** What the next texture fills. Empty: what fits the selection. */
+let reach: Reach | '' = ''
 let frame: Frame = 'cloth'
 let guides = true
 let hold = true
@@ -93,6 +102,9 @@ const canvas = () => byId<HTMLCanvasElement>('studio-print')
 export const active = () => !!canvas() && !host.busy() && !document.querySelector('dialog[open]')
 const typing = (target: EventTarget | null) => target instanceof HTMLInputElement ? ['text', 'search', 'number'].includes(target.type) : false
 const free = () => picked.filter(item => !item.locked)
+/** Those of them that have a place. */
+const movable = () => loose(free())
+const reachNow = (): Reach => reach || (free().some(item => item.kind !== 'picture') ? 'layer' : 'section')
 const copyOf = (item: Item): Item => ({ ...item })
 
 // ---- undo ----
@@ -153,13 +165,13 @@ function spotGroups(): { name: string; spots: Spot[]; field: Field }[] {
 /** The piece of cloth that the selection is on. */
 function fieldNow(at?: Point): Field | undefined {
   const { fields = [] } = here() ?? {}
-  const [x, y] = at ?? (picked.length ? middleOf(edgesOf(picked)) : [0.5, 0.5])
+  const [x, y] = at ?? (loose(picked).length ? middleOf(edgesOf(loose(picked))) : [0.5, 0.5])
   return fields.find(field => isCloth(field, x, y)) ?? fields[0]
 }
 export function state(): Studio {
   const field = fieldNow()
   return {
-    tab, query, font, picked, side: host.open().side, frame, guides, hold, undo: past.length > 0, redo: future.length > 0, paste: !!clip,
+    tab, query, font, picked, reach: reachNow(), side: host.open().side, frame, guides, hold, undo: past.length > 0, redo: future.length > 0, paste: !!clip,
     spots: spotGroups(), scale: field ? { cm: field.cm, high: field.high, x: field.middle, y: Math.max(0, field.top) } : null,
   }
 }
@@ -184,7 +196,12 @@ function panels(tools = true): void {
   fill('studio-align', renderAlign(now, print))
   fill('studio-layers', renderLayers(items(), picked))
   if (tools) fill('studio-tools', renderTools(now, print))
-  for (const one of print.places) byId(`clothes-spot-${one.index}`)?.nextSibling?.replaceWith(placeLabel(one))
+  for (const one of print.places) {
+    const label = byId(`clothes-spot-${one.index}`)?.parentElement?.querySelector('span')
+    if (label) label.innerHTML = placeLabel(one)
+  }
+  const goal = byId<HTMLInputElement>(`clothes-reach-${now.reach}`)
+  if (goal) goal.checked = true
   thumbs()
   wireRows()
   wireSpots()
@@ -236,6 +253,7 @@ function choose(next: Item[], add = false): void {
   const groups = new Set(next.flatMap(item => item.group ?? []))
   const all = items().filter(item => next.includes(item) || (item.group && groups.has(item.group)))
   picked = add ? all.every(item => picked.includes(item)) ? picked.filter(item => !all.includes(item)) : items().filter(item => picked.includes(item) || all.includes(item)) : all
+  reach = ''
   settled()
   panels()
   host.look()
@@ -256,6 +274,7 @@ function add(item: Item, share = 1): void {
   const all = items()
   all.push(next)
   picked = [next]
+  reach = ''
   changed()
 }
 export function addPicture(src: string, ratio: number): void {
@@ -272,7 +291,27 @@ function addShape(id: string, more: Partial<Item> = {}): void {
   const shape = shapeOf(id)
   if (shape) add({ kind: 'shape', shape: id, color: ink || host.ink(), x: 0, y: 0, w: 0, ratio: shape.h / shape.w, turn: 0, ...more }, 0.6)
 }
-function useTexture(id: string): void {
+/** Under all layers, on this whole part of the garment. */
+function fillSection(id: string): void {
+  if (!host.areas()?.[host.open().index]) return
+  remember()
+  const all = items()
+  const old = all.find(item => item.base)
+  if (old) Object.assign(old, { fill: 'texture', texture: id, hidden: undefined, color2: old.color2 ?? host.ink() })
+  else lay(all, [{ kind: 'shape', shape: 'square', base: true, fill: 'texture', texture: id, color: host.ground(), color2: host.ink(), x: 0.5, y: 0.5, w: 1, ratio: 1, turn: 0 }])
+  picked = all.filter(item => item.base)
+  reach = 'section'
+  changed()
+}
+function useTexture(id: string, to = reachNow()): void {
+  if (to === 'section') return fillSection(id)
+  if (to === 'garment') {
+    if (!host.areas()) return
+    remember()
+    picked = []
+    reach = 'garment'
+    return host.fillAll(id)
+  }
   const inks = free().filter(item => item.kind !== 'picture')
   if (!inks.length) {
     const color = ink || host.ink()
@@ -319,19 +358,19 @@ function put(some: Item[], by = 0): void {
   if (!some.length) return
   remember()
   const next = fresh(some)
-  if (by) moveBy(next, by, by)
-  items().push(...next)
+  if (by) moveBy(loose(next), by, by)
+  lay(items(), next)
   picked = next
+  reach = ''
   changed()
 }
-/** What was copied, or a picture or text from another program. */
-export function paste(event: ClipboardEvent, usePicture: (file: Blob) => void): boolean {
-  if (!active() || typing(event.target)) return false
-  const text = event.clipboardData?.getData('text/plain') ?? ''
-  const file = [...event.clipboardData?.files ?? []].find(item => item.type.startsWith('image/'))
+/** Whether layers were copied here. */
+export const copied = () => !!clip
+/** The copied layers, or a picture from another program. */
+export function paste(text: string, file: Blob | undefined, usePicture: (file: Blob) => void): boolean {
+  if (!active()) return false
   if (clip && text === clip.mark) put(clip.items, clip.at === place() ? 0.03 : 0)
   else if (file) usePicture(file)
-  else if (text.trim()) addText(text.trim().split(/\s*\n/)[0].slice(0, 60))
   else return false
   return true
 }
@@ -356,6 +395,7 @@ function raise(way: number, all = false): void {
   const at = all ? way > 0 ? rest.length : 0 : rest.indexOf(passed!) + (way > 0 ? 1 : 0)
   remember(all ? '' : 'raise')
   list.splice(0, list.length, ...rest.slice(0, at), ...some, ...rest.slice(at))
+  lay(list, [])
   changed()
 }
 /** Groups count as one, so that what is in them stays together. */
@@ -368,7 +408,7 @@ function units(some: Item[]): Item[][] {
   return [...made.values()]
 }
 /** The selection, or without one all that is seen. */
-const meant = () => picked.length ? free() : items().filter(item => !item.locked && !item.hidden)
+const meant = () => picked.length ? movable() : loose(items()).filter(item => !item.locked && !item.hidden)
 
 function clothFrame(some: Item[]): { frame: Edges; center: Point } {
   const [x, y] = middleOf(edgesOf(some))
@@ -383,7 +423,7 @@ function lineUp(how: Align): void {
   const some = meant()
   if (!some.length) return
   remember()
-  const each = picked.length > 1 && frame === 'each'
+  const each = some.length > 1 && picked.length > 1 && frame === 'each'
   if (each) align(units(some), how, edgesOf(some))
   else {
     const { frame: edges, center } = frame !== 'print' && here() ? clothFrame(some) : { frame: [0, 0, 1, 1] as Edges, center: [0.5, 0.5] as Point }
@@ -394,13 +434,13 @@ function lineUp(how: Align): void {
 /** To another part of the garment, as large as it is here: to the same place where that part is like this one, else to its usual one. */
 async function send(to: number): Promise<void> {
   const areas = host.areas()
-  const some = picked.map(copyOf)
-  if (!areas?.[to] || !some.length) return
+  const [fills, some] = [picked.filter(item => item.base).map(copyOf), loose(picked).map(copyOf)]
+  if (!areas?.[to] || !(some.length + fills.length)) return
   const [from, names, own] = [fieldNow(), host.print()?.places ?? [], here()]
   const next = await host.cloth(to, 0)
   const goal = next?.fields[0]
   remember()
-  if (from && goal && own) {
+  if (from && goal && own && some.length) {
     const kind = (cloth: Cloth, field: Field) => { const zone = zoneOf(cloth.type, cloth.name, field); return zone === 'back' ? 'front' : zone }
     const start = some.map(copyOf)
     const center = middleOf(edgesOf(some))
@@ -425,8 +465,8 @@ async function send(to: number): Promise<void> {
   }
   areas[to].mode = 'picture'
   host.show(to, 0)
-  const made = fresh(some)
-  items().push(...made)
+  const made = fresh([...fills, ...some])
+  lay(items(), made)
   picked = made
   host.redraw()
 }
@@ -547,6 +587,9 @@ export function act(name: string, from?: HTMLElement): void {
     case 'letter': add(newText(id), 0.6); break
     case 'words': addText('Text'); break
     case 'texture': useTexture(id); break
+    case 'reach': reach = id as Reach; break
+    case 'paste': void pasteNow().catch(fail); break
+    case 'clear': remember(); items().length = 0; picked = []; changed(); break
     case 'side': {
       const print = host.print()
       if (print && print.who !== id) { picked = []; host.show(host.open().index, 1 - host.open().side); host.redraw() }
@@ -568,10 +611,11 @@ export function act(name: string, from?: HTMLElement): void {
       break
     }
     case 'align': lineUp(id as Align); break
-    case 'spread': remember(); spread(units(free()), id === 'down'); changed(); break
+    case 'spread': remember(); spread(units(movable()), id === 'down'); changed(); break
     case 'mirror': {
       const field = fieldNow()
-      const next = fresh(picked)
+      const next = fresh(loose(picked))
+      if (!next.length) break
       mirror(next, field?.middle ?? 0.5)
       // On the middle itself it would lie on the first one.
       put(next)
@@ -597,7 +641,7 @@ export function act(name: string, from?: HTMLElement): void {
       break
     }
     case 'flip': {
-      const some = free()
+      const some = movable()
       if (!some.length) break
       remember()
       const [x, y] = middleOf(edgesOf(some))
@@ -607,13 +651,13 @@ export function act(name: string, from?: HTMLElement): void {
       break
     }
     case 'raise': raise(Number(id)); break
-    case 'twice': put(picked, 0.03); break
+    case 'twice': put(loose(picked), 0.03); break
     case 'drop': drop(); break
     case 'together': case 'apart': {
       if (picked.length < 2 && name === 'together') break
       remember()
       const group = name === 'together' ? Math.max(0, ...all.map(item => item.group ?? 0)) + 1 : undefined
-      for (const one of picked) one.group = group
+      for (const one of loose(picked)) one.group = group
       changed()
       break
     }
@@ -644,7 +688,7 @@ export function act(name: string, from?: HTMLElement): void {
 function palette(): void {
   const box = document.querySelector('.palette')
   if (!box) return
-  box.innerHTML = renderPalette(state())
+  box.innerHTML = renderPalette(state(), host.print()?.blank)
   swatches()
 }
 
@@ -711,7 +755,7 @@ function pressed(event: KeyboardEvent): boolean {
     else if (key === 'y') act('redo')
     else if (key === 'd') act('twice')
     else if (key === 'g') act(event.shiftKey ? 'apart' : 'together')
-    else if (key === 'a') choose(items().filter(item => !item.locked && !item.hidden))
+    else if (key === 'a') choose(loose(items()).filter(item => !item.locked && !item.hidden))
     else return false
     return true
   }
@@ -722,11 +766,11 @@ function pressed(event: KeyboardEvent): boolean {
   if (key === 'escape' && picked.length) { choose([]); return true }
   const way = WAYS[event.key]
   // Other fields use the arrows themselves.
-  if (!way || !free().length || (event.target instanceof Element && event.target.matches('input, select, #clothes-worn'))) return false
+  if (!way || !movable().length || (event.target instanceof Element && event.target.matches('input, select, #clothes-worn'))) return false
   remember('arrows')
   // Half a centimeter with Shift, else a millimeter.
   const step = (event.shiftKey ? 5 : 1) / (fieldNow()?.cm ?? 50) * 0.2
-  moveBy(free(), way[0] * step, way[1] * step)
+  moveBy(movable(), way[0] * step, way[1] * step)
   changed()
   return true
 }
@@ -774,7 +818,9 @@ export async function paint(): Promise<void> {
   ctx.clip()
   await host.below(ctx, unit)
   shade(ctx, unit)
-  await drawItems(ctx, host.print()?.mode === 'picture' ? items() : [], unit, host.decode)
+  const print = host.print()
+  // On a blank, a fill is a part of the cloth.
+  await drawItems(ctx, print?.mode === 'picture' ? print.blank ? loose(items()) : items() : [], unit, host.decode)
   ctx.restore()
   if (turn !== painting) return
   marks(ctx, unit, dots)
@@ -843,8 +889,9 @@ function marks(ctx: CanvasRenderingContext2D, unit: number, dots: number): void 
     path([[net[0], net[1]], [net[2], net[1]], [net[2], net[3]], [net[0], net[3]]])
     both('#ffffff', [4, 3])
   }
-  if (!picked.length) return
-  if (picked.length > 1) for (const item of picked) { path(corners(item)); stroke('#ffffffa6', 1) }
+  const some = loose(picked)
+  if (!some.length) return
+  if (some.length > 1) for (const item of some) { path(corners(item)); stroke('#ffffffa6', 1) }
   const shape = outlineOf()
   path(shape)
   both('#ffffff', free().length ? [] : [3, 4])
@@ -866,26 +913,28 @@ function marks(ctx: CanvasRenderingContext2D, unit: number, dots: number): void 
 }
 /** The corners of the selection. That of one layer is turned with it. */
 function outlineOf(): Point[] {
-  if (picked.length === 1) return corners(picked[0])
-  const [left, top, right, bottom] = edgesOf(picked)
+  const some = loose(picked)
+  if (some.length === 1) return corners(some[0])
+  const [left, top, right, bottom] = edgesOf(some)
   return [[left, top], [right, top], [right, bottom], [left, bottom]]
 }
 interface Handle { at: Point; kind: 'corner' | 'side-x' | 'side-y' | 'turn' }
 /** `unit`: how many pixels the print is wide on the screen. */
 function handles(unit: number): Handle[] {
-  if (!free().length || free().length < picked.length) return []
+  const some = loose(picked)
+  if (!some.length || free().length < picked.length) return []
   const all = outlineOf()
   const middle = (i: number, k: number): Point => [(all[i][0] + all[k][0]) / 2, (all[i][1] + all[k][1]) / 2]
   const long = (i: number, k: number) => Math.hypot(all[i][0] - all[k][0], all[i][1] - all[k][1]) * unit
   const [top, bottom] = [middle(0, 1), middle(2, 3)]
   const away = Math.hypot(top[0] - bottom[0], top[1] - bottom[1]) || 1
-  const angle = picked.length === 1 ? (picked[0].turn - 90) * Math.PI / 180 : -Math.PI / 2
+  const angle = some.length === 1 ? (some[0].turn - 90) * Math.PI / 180 : -Math.PI / 2
   const out = 26 / unit
   let knob: Point = [top[0] + Math.cos(angle) * out, top[1] + Math.sin(angle) * out]
   const [left, over] = origin()
   // At the edge of the canvas it would be out of reach, so it goes inside.
   if (knob[0] < left || knob[1] < over || knob[0] > left + span() || knob[1] > over + span()) knob = [top[0] - (top[0] - bottom[0]) / away * -out, top[1] - (top[1] - bottom[1]) / away * out]
-  const one = picked.length === 1
+  const one = some.length === 1
   return [
     ...all.map((at): Handle => ({ at, kind: 'corner' })),
     ...one && long(0, 1) > 46 ? [{ at: top, kind: 'side-y' as const }, { at: bottom, kind: 'side-y' as const }] : [],
@@ -940,7 +989,7 @@ function linesFor(some: Item[], [x, y]: Point): { across: number[]; down: number
   const across = field ? [field.middle, ...edgesAt(field, y) ?? []] : [0.5]
   const down = field ? [field.top, field.bottom, (field.top + field.bottom) / 2] : [0.5]
   for (const item of items()) {
-    if (some.includes(item) || item.hidden) continue
+    if (some.includes(item) || item.hidden || item.base) continue
     const [left, top, right, bottom] = edgesOf([item])
     across.push((left + right) / 2, left, right)
     down.push((top + bottom) / 2, top, bottom)
@@ -956,14 +1005,14 @@ function wire(box: HTMLCanvasElement): void {
     return [x + (event.clientX - left) / width * span(), y + (event.clientY - top) / width * span()]
   }
   const unit = () => box.clientWidth / span()
-  const under = ([x, y]: Point) => items().findLast(item => !item.hidden && !item.locked && covers(item, x, y))
+  const under = ([x, y]: Point) => loose(items()).findLast(item => !item.hidden && !item.locked && covers(item, x, y))
   const handleAt = ([x, y]: Point) => handles(unit()).findLast(handle => Math.hypot(handle.at[0] - x, handle.at[1] - y) * unit() < HANDLE + 4)
   const cursor = (event: PointerEvent) => {
     const point = at(event)
     const handle = handleAt(point)
     if (!handle) return under(point) ? 'move' : 'default'
     if (handle.kind === 'turn') return 'grab'
-    const [x, y] = middleOf(edgesOf(picked))
+    const [x, y] = middleOf(edgesOf(loose(picked)))
     const angle = ((Math.atan2(handle.at[1] - y, handle.at[0] - x) * 180 / Math.PI + 360) % 180 + 22.5) % 180
     return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][Math.floor(angle / 45)]
   }
@@ -1005,7 +1054,7 @@ function wire(box: HTMLCanvasElement): void {
     if (event.button || host.print()?.mode !== 'picture') return
     const handle = handleAt(start)
     if (handle) {
-      const some = free()
+      const some = movable()
       const from = some.map(copyOf)
       const center: Point = some.length === 1 ? [some[0].x, some[0].y] : middleOf(edgesOf(some))
       const reach = Math.max(0.004, Math.hypot(startX - center[0], startY - center[1]))
@@ -1036,7 +1085,7 @@ function wire(box: HTMLCanvasElement): void {
       }, moved => moved && changed())
       return
     }
-    const inside = picked.length > 0 && free().some(item => covers(item, startX, startY))
+    const inside = picked.length > 0 && movable().some(item => covers(item, startX, startY))
     const top = under(start)
     const more = event.shiftKey || event.ctrlKey
     if (more && top) { choose([top], true); return }
@@ -1046,7 +1095,7 @@ function wire(box: HTMLCanvasElement): void {
       follow(event, move => {
         const [x, y] = at(move)
         net = [Math.min(startX, x), Math.min(startY, y), Math.max(startX, x), Math.max(startY, y)]
-        const caught = items().filter(item => {
+        const caught = loose(items()).filter(item => {
           const [left, up, right, bottom] = edgesOf([item])
           return !item.hidden && !item.locked && left < net![2] && right > net![0] && up < net![3] && bottom > net![1]
         })
@@ -1056,7 +1105,7 @@ function wire(box: HTMLCanvasElement): void {
       return
     }
     if (!inside) choose([top!])
-    const some = free()
+    const some = movable()
     const from = some.map(copyOf)
     const [left, up, right, bottom] = edgesOf(some)
     follow(event, move => {
@@ -1106,6 +1155,83 @@ function wire(box: HTMLCanvasElement): void {
   }
 }
 
+/** Asks Windows for what was copied, as Ctrl+V does. */
+async function pasteNow(): Promise<void> {
+  if (await host.paste()) return
+  throw new Error('No picture to paste. For a copied file, press Ctrl+V.')
+}
+/** What the right mouse button offers here. */
+export function menu(event: MouseEvent): Entry[] {
+  const target = event.target as Element
+  if (!active()) return []
+  const cloth = target.closest<HTMLElement>('[data-do="l-texture"]')?.dataset.id
+  if (cloth) {
+    return [
+      { name: 'Fill layer', run: () => useTexture(cloth, 'layer'), off: !free().some(item => item.kind !== 'picture') },
+      { name: host.print()?.blank ? 'Fill section' : 'Fill print', run: () => useTexture(cloth, 'section') },
+      ...host.print()?.blank ? [{ name: 'Fill garment', run: () => useTexture(cloth, 'garment') }] : [],
+    ]
+  }
+  const row = target.closest<HTMLElement>('#studio-layers [data-row]')
+  const box = canvas()!
+  if (!row && target !== box) return target.closest('.mat, .pile, .table') ? nothing() : []
+  let item = row ? items()[Number(row.dataset.row)] : undefined
+  if (!row && host.print()?.mode === 'picture') {
+    const { left, top, width } = box.getBoundingClientRect()
+    const [x, y] = origin()
+    const [atX, atY] = [x + (event.clientX - left) / width * span(), y + (event.clientY - top) / width * span()]
+    // From the keyboard it is for the selection.
+    item = event.detail === 0 && event.button !== 2 ? picked[0] : loose(items()).findLast(item => !item.hidden && covers(item, atX, atY))
+  }
+  if (!item) { if (picked.length) choose([]); return nothing() }
+  if (!picked.includes(item)) choose([item])
+  const all = [...picked]
+  const some = loose(all)
+  const every = (key: 'cut' | 'locked' | 'hidden') => all.every(one => one[key])
+  const flag = (key: 'cut' | 'locked' | 'hidden') => () => {
+    const on = !every(key) || undefined
+    remember()
+    for (const one of all) one[key] = on
+    changed()
+  }
+  const none = !some.length
+  const stuck = !free().length
+  const own = [
+    { name: 'Lock', run: flag('locked'), on: every('locked') },
+    { name: 'Hide', run: flag('hidden'), on: every('hidden') },
+    null,
+    { name: 'Delete', run: drop, keys: 'Del', off: stuck },
+  ]
+  if (none) return own
+  const together = some.length > 1 && some.every(one => one.group && one.group === some[0].group)
+  return [
+    { name: 'Copy', run: () => document.execCommand('copy'), keys: 'Ctrl+C' },
+    { name: 'Paste', run: pasteNow, keys: 'Ctrl+V' },
+    { name: 'Duplicate', run: () => act('twice'), keys: 'Ctrl+D' },
+    null,
+    { name: 'Bring to front', run: () => raise(1, true), keys: 'Shift+]' },
+    { name: 'Bring forward', run: () => raise(1), keys: ']' },
+    { name: 'Send backward', run: () => raise(-1), keys: '[' },
+    { name: 'Send to back', run: () => raise(-1, true), keys: 'Shift+[' },
+    null,
+    ...some.length > 1 ? [together ? { name: 'Ungroup', run: () => act('apart'), keys: 'Ctrl+Shift+G' } : { name: 'Group', run: () => act('together'), keys: 'Ctrl+G' }] : [],
+    { name: 'Mirror to other side', run: () => act('mirror') },
+    ...all.length === 1 && item.kind === 'picture' ? [{ name: item.whole ? 'Restore background' : 'Remove background', run: () => act('cutout'), off: stuck }] : [],
+    { name: 'Cut layer', run: flag('cut'), on: every('cut'), off: stuck },
+    ...own,
+  ]
+}
+const nothing = (): Entry[] => [
+  { name: 'Paste', run: pasteNow, keys: 'Ctrl+V' },
+  { name: 'Add picture…', run: () => host.choosePicture() },
+  null,
+  { name: 'Undo', run: () => act('undo'), keys: 'Ctrl+Z', off: !past.length },
+  { name: 'Redo', run: () => act('redo'), keys: 'Ctrl+Y', off: !future.length },
+  null,
+  { name: 'Select all', run: () => choose(loose(items()).filter(item => !item.locked && !item.hidden)), keys: 'Ctrl+A', off: !loose(items()).length },
+  { name: 'Remove all', run: () => act('clear'), off: !items().length },
+]
+
 /** The rows of the layers are dragged to another place among them. */
 function wireRows(): void {
   const list = document.querySelector<HTMLElement>('#studio-layers .layers')
@@ -1139,6 +1265,7 @@ function wireRows(): void {
         const at = all.indexOf(item)
         all.splice(at, 1)
         all.splice(goal > at ? goal - 1 : goal, 0, item)
+        lay(all, [])
         changed()
       }
     }
@@ -1181,6 +1308,7 @@ export function mount(): void {
 /** Another print or garment is opened. */
 export function leave(): void {
   picked = []
+  reach = ''
   clothOf = ''
   view = { x: 0, y: 0, zoom: 1 }
 }
