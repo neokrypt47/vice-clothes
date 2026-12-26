@@ -84,9 +84,11 @@ fn an_all_over_shirt_has_a_layer_for_each_print() {
   <_0xAAAAAAAA n="2">
     <Item type="_0x40E79F52">
       <_0xACEC22BE>0x11111111</_0xACEC22BE>
+      <_0xB53667BE>0x9925C067</_0xB53667BE>
     </Item>
     <Item type="_0x40E79F52">
       <_0xACEC22BE>0x8BCCA7ED</_0xACEC22BE>
+      <_0xB53667BE>0xB7174333</_0xB53667BE>
       <_0xE35ABB1B n="5">
         <Item>1024</Item>
         <Item>1024</Item>
@@ -122,6 +124,7 @@ fn an_all_over_shirt_has_a_layer_for_each_print() {
     let own = &WHOLE[..WHOLE.find("\n  </_0xAAAAAAAA>").unwrap()];
     assert!(out.starts_with(&own.replacen("n=\"2\"", "n=\"3\"", 1)), "the game's own stays");
     let copy = &out[out.find("<Item new=\"1\"").unwrap()..];
+    assert!(copy.contains("<_0xB53667BE>0x9925C067<") && !copy.contains("0xB7174333"), "it is for the type of its garment, not for a T-shirt");
     assert!(copy.contains("<_0xACEC22BE>0xABCDEF02<") && copy.contains("<_0xEF888D7E n=\"2\">") && copy.contains("<_0x10556F9F n=\"2\">") && copy.contains("<_0x38CCF160>0<") && copy.contains("<_0x38CCF160>1<"));
     assert_eq!((copy.matches(LAYER).count(), copy.matches("<Item>2048</Item>").count(), copy.matches("<Item>1024</Item>").count()), (2, 1, 1));
     let (whole, sleeve) = (copy.find(">0100000000000000").unwrap(), copy.find(">0300000000000000").unwrap());
@@ -622,4 +625,26 @@ fn only_a_picture_can_be_dropped_on_a_print() {
     assert!(dropped(&file).unwrap_err().to_string().contains("PNG, JPG or WebP"));
     assert!(dropped(&dir.path().join("gone.png")).is_err());
     assert!(dropped(dir.path()).is_err());
+}
+
+#[test]
+fn only_blanks_of_an_earlier_version_are_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let piece = |item: &str| -> Piece { serde_json::from_value(serde_json::json!({"id": "a_b", "name": "A", "price": 1, "base": {"m": item, "f": null}, "section": "0x1", "stores": null, "areas": []})).unwrap() };
+    let tools = dir.path().join("tools");
+    let (blank, shirt) = (piece("blank-cap-white-m"), piece("whole-white-m"));
+    let made = |text: &str| { fs::create_dir_all(dir.path().join(HOME)).unwrap(); fs::write(dir.path().join(OWNED), text).unwrap() };
+    assert!(!outdated(dir.path(), &tools, std::slice::from_ref(&blank)), "nothing was made here yet");
+    made(r#"{"files": {}}"#);
+    assert!(outdated(dir.path(), &tools, &[shirt.clone(), blank.clone()]));
+    assert!(!outdated(dir.path(), &tools, &[shirt]), "the T-shirt was right before");
+    made(&format!(r#"{{"files": {{}}, "made": {MADE}}}"#));
+    assert!(!outdated(dir.path(), &tools, std::slice::from_ref(&blank)));
+    let plugin = |dir: &Path, text: &str| { fs::create_dir_all(dir).unwrap(); fs::write(dir.join(PLUGIN), text).unwrap() };
+    plugin(&tools, "new");
+    assert!(!outdated(dir.path(), &tools, std::slice::from_ref(&blank)), "without a plugin there, someone took it out");
+    plugin(&dir.path().join("plugins"), "old");
+    assert!(outdated(dir.path(), &tools, std::slice::from_ref(&blank)) && !outdated(dir.path(), &tools, &[]));
+    plugin(&dir.path().join("plugins"), "new");
+    assert!(!outdated(dir.path(), &tools, &[blank]));
 }

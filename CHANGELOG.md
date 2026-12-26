@@ -1,5 +1,11 @@
 # Changes
 
+## 1.2.3
+
+- **Fixed: clothes were blank when worn with LarpMoreBetter and VISE 0.9.10.** VISE did not find the folder of the game there.
+- **Fixed: most blanks showed no print when worn**, with any runner. Only the T-shirt, the short sleeve jersey and the long sleeve top did.
+- Clothes that are in the game already are fixed when you open the program. Export `.asi` files with blanks again.
+
 ## 1.2.1
 
 - The library is called **Archive** now, and **Put in the game** is **Add to game**

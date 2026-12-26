@@ -44,6 +44,10 @@ const PLUGIN: &str = "CustomClothes.asi";
 /// The start of the names of folders for work, among Windows' other temporary ones.
 const WORK: &str = "clothing-";
 const PRINT_TAG: &str = "<_0x6098A50E>0xD9F1087B</_0x6098A50E>";
+/// The type of garment that a print setup is for. The game shows a print only on a garment of its own type.
+const FITS: &str = "<_0xB53667BE>";
+/// Goes up when folders with blanks need their tables made again. 1: the prints of blanks fit their type of garment.
+const MADE: u32 = 1;
 
 /// Where the pieces are, and what makes them.
 pub struct Place {
@@ -141,6 +145,8 @@ pub struct Piece {
 pub struct Clothes {
     /// The parts this needs are here.
     pub ready: bool,
+    /// The pieces are fine, but the game's files for them have to be made again. Removing none of them does that.
+    pub outdated: bool,
     pub problem: Option<String>,
     /// What else the first piece brings into this folder.
     pub note: Option<String>,
@@ -455,7 +461,13 @@ fn edit_prints(table: &mut Table, entry: &Entry) -> Result<()> {
     let block = &table.text[at.0..at.1];
     ensure!(!table.text.contains(&hex(entry.preset)), "This number is taken: {}", hex(entry.preset));
     let mut block = if entry.base.copy.is_some() {
-        stack_layers(block, &entry.prints)?
+        // The setup comes from a T-shirt. The garment's own says what type this one is.
+        let own = table.block(&format!("<_0xACEC22BE>{}<", entry.base.preset))?;
+        let own = &table.text[own.0..own.1];
+        let mut block = stack_layers(block, &entry.prints)?;
+        let at = inside(&block, FITS)?;
+        block.replace_range(at, &own[inside(own, FITS)?]);
+        block
     } else {
         let mut parts: Vec<String> = block.split(LAYER).map(str::to_owned).collect();
         for (&layer, print) in &entry.prints {
@@ -919,6 +931,9 @@ fn number(piece: &Piece, who: char) -> u32 {
 struct Owned {
     /// Files this made, by their path below that folder, with their checksum.
     files: BTreeMap<String, String>,
+    /// `MADE` of the program that made them.
+    #[serde(default)]
+    made: u32,
 }
 
 /// A picture of a piece that is not in this folder yet.
@@ -1209,6 +1224,7 @@ fn apply(place: &Place, pieces: &[Piece], pictures: &BTreeMap<String, Picture>, 
         folder.insert(KEPT.to_owned(), kept);
     }
     folder.extend(made);
+    owned.made = MADE;
     folder.insert(OWNED.to_owned(), serde_json::to_vec_pretty(&owned)?);
     tools.last("Putting the files in place…");
     commit(root, folder, gone)
@@ -1381,6 +1397,18 @@ fn parked(plugins: &Path, name: &str) -> bool {
     [format!(".disabled/{name}"), format!("{name}.off"), format!("{name}.disabled")].iter().any(|file| plugins.join(file).is_file())
 }
 
+/// An earlier version made this. The plugin there may not know what this one does, and its blanks show no print in the game.
+fn outdated(root: &Path, tools: &Path, pieces: &[Piece]) -> bool {
+    let plugin = |dir: &Path| fs::read(dir.join(PLUGIN)).ok();
+    // Without one in the folder, someone took it out.
+    if !pieces.is_empty() && plugin(&root.join("plugins")).is_some_and(|there| plugin(tools).is_some_and(|ours| ours != there)) {
+        return true;
+    }
+    let blank = |p: &Piece| p.base.each().any(|(_, item)| item.starts_with("blank-"));
+    let made = || fs::read(root.join(OWNED)).ok().and_then(|b| serde_json::from_slice::<Owned>(&b).ok()).map(|o| o.made);
+    pieces.iter().any(blank) && made().is_some_and(|made| made < MADE)
+}
+
 fn list(place: &Place, with_catalog: bool) -> Result<Clothes> {
     let (root, tools) = (place.root.as_path(), place.tools.as_path());
     let mut problem = None;
@@ -1430,13 +1458,15 @@ fn list(place: &Place, with_catalog: bool) -> Result<Clothes> {
     }
     let note = (problem.is_none() && !notes.is_empty()).then(|| notes.join(" "));
     let ready = tools.join("catalog.json").is_file();
+    let pieces = read_pieces(root)?;
     Ok(Clothes {
         ready,
+        outdated: ready && problem.is_none() && !place.shelf && outdated(root, tools, &pieces),
         problem,
         note,
         shelf: place.shelf,
         from: sources(place)?,
-        pieces: read_pieces(root)?,
+        pieces,
         catalog: if with_catalog && ready { Some(serde_json::from_slice(&fs::read(tools.join("catalog.json"))?)?) } else { None },
     })
 }

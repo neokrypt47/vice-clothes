@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { act, connect, dropped, forget, leave, mount, now, page, refresh, unsaved } from './editor.ts'
+import { act, connect, dropped, forget, leave, mount, now, page, refresh, repair, unsaved } from './editor.ts'
 import { ask, byId, choices, fail, hush, put, safe, say, work, type Folder } from './kit.ts'
 import './look.css'
 
@@ -161,6 +161,7 @@ async function openFolder(places: () => Promise<Places>): Promise<void> {
     drawProgress({ text: null, percent: null })
   }
   drawPage()
+  await repair()
   await lookAtTools(true)
 }
 

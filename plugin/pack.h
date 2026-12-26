@@ -317,7 +317,12 @@ struct Pack {
         find();
         Zip zip;
         Bytes b;
-        if (self.empty() || !zip.open(self) || !zip.get("pack/clothes.txt", b)) return state = State::none;
+        if (self.empty()) return state = State::none;
+        if (!zip.open(self) || !zip.get("pack/clothes.txt", b)) {
+            // The clothes are in the folder. Their prints need the game's folder just the same.
+            find_game();
+            return state = State::none;
+        }
         clothes.assign(b.begin(), b.end());
         if (!zip.get("pack/files.txt", b)) return stop("this file is damaged");
         const Files want = lines(std::string(b.begin(), b.end()));
@@ -403,7 +408,7 @@ struct Pack {
         const DWORD n = GetEnvironmentVariableW(L"VISE_GAME_DIR", set, 1024);
         if (n && n < 1024 && good(set)) return;
         const std::wstring above = root.substr(0, root.find_last_of(L'\\'));
-        std::vector<std::wstring> dirs{root + L"\\game", root, above + L"\\game", above};
+        std::vector<std::wstring> dirs;
         const auto quoted = [&](const std::wstring& file, const char* key) {
             Bytes b;
             if (!read(file, b, 0, 4 << 20)) return;
@@ -425,6 +430,7 @@ struct Pack {
         };
         quoted(root + L"\\launcher-config.json", "\"gameDir\":"); // A runner that has everything in one folder.
         quoted(above + L"\\lmb.toml", "game_dir");                 // LarpMoreBetter
+        dirs.insert(dirs.end(), {root + L"\\game", root, above + L"\\game", above});
         wchar_t data[1024];
         const DWORD m = GetEnvironmentVariableW(L"APPDATA", data, 1024);
         if (m && m < 1024) quoted(std::wstring(data) + L"\\app.skuza.vodka\\launcher-config.json", "\"gameDir\":");

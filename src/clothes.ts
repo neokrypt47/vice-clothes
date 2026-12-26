@@ -44,7 +44,7 @@ export interface Piece {
   tintedTile?: boolean
   thumb?: string | null
 }
-export interface ClothesList { ready: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; from?: Record<string, string>; catalog: Catalog | null }
+export interface ClothesList { ready: boolean; outdated?: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; from?: Record<string, string>; catalog: Catalog | null }
 
 export interface DraftArea {
   mode: Mode

@@ -146,6 +146,15 @@ export async function refresh(): Promise<void> {
   if (!same) desk.redraw()
 }
 
+/** What an earlier version made wrong for the game is made again, without a question. */
+export async function repair(): Promise<void> {
+  if (!list?.outdated) return
+  await desk.run(async () => {
+    await invoke('clothes_remove', { config: folderOf(false), ids: [] })
+    say('Your clothes are fixed. Restart the game if it is open.')
+  }, 'Fixing your clothes…')
+}
+
 // ---- pictures ----
 
 const bitmaps = new Map<string, Promise<ImageBitmap | null>>()
