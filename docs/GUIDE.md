@@ -58,6 +58,20 @@ know where the game is, it shows **Choose the game's folder**.
 **Tools** opens by itself when something is missing or too old. Both come from their official GitHub pages, and the download is
 checked. **Back to …** undoes the last update.
 
+### Updates of Vice Clothes
+
+When there is a new version, **Update to …** appears on the left. It gets the new version from the releases on this page, puts it in the
+place of the old one and starts it. Your clothes and settings stay as they are.
+
+An update is taken only if
+
+- it is signed with the key of Vice Clothes, for exactly this version and file. That key is not on GitHub.
+- its checksum is the one GitHub gives for it.
+- it is newer than the version you have, and starts on your PC.
+
+Otherwise nothing is changed. The signature is the `.sig` file of a release (Ed25519). The public key and the text it signs are in
+[`own.rs`](../src-tauri/src/own.rs). It does not replace a Windows publisher certificate, which this program does not have.
+
 ## Your clothes and the archive
 
 ![The archive](screenshots/library.png)
@@ -251,6 +265,8 @@ another PC. Put it beside `Vice Clothes.exe` as it is, and start the program. Th
 | The piece is not in the shop | Look at its stores and category with **Edit**. Restart the game after a change. Check that **Tools** shows VISE 0.9.10 or newer. |
 | No clothes at all | Look for `Vice Clothes` in VISE's log. It says why they are off, for example because of another version of the game. |
 | "Another mod has its own …" | Another mod changes the same table. Only one of them can be used. |
+| "Vice Clothes cannot write in its own folder" | Move the program out of a protected folder such as `Program Files`, and update again. |
+| "This update is not signed…" | Do not install that version by hand either. Please report it. |
 | "GitHub cannot be reached" | See [Without internet](#without-internet). |
 | The target is not in the list | **Choose another folder…**, and choose the folder of your runner. **Which folder?** says how to recognize it. |
 

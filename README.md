@@ -28,6 +28,7 @@ is there the next time you play.
 - **Export to one file.** An `.asi` puts your clothes in the game without this program. A `.clothing` file is for changing them in
   Vice Clothes on another PC.
 - **Sets itself up.** It finds your folders, gets the tools it needs from GitHub, and shows how far it is.
+- **Updates itself** from this page, and takes only signed updates.
 - **Reversible.** The game's own files are only read. A piece can be removed, and a tool update undone.
 
 ![The blanks, the first of each type of clothing](docs/screenshots/blanks.png)
@@ -53,9 +54,9 @@ The game and its runners are not part of this project, and there is no help here
 
 ## Quick start
 
-1. Download `Vice-Clothes-1.2.3-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
-2. Close the game and start `Vice Clothes.exe`. The program is not signed, so Windows may warn you about it. The checksum of
-   the download is on the release page.
+1. Download `Vice-Clothes-1.3.0-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
+2. Close the game and start `Vice Clothes.exe`. It has no Windows publisher certificate, so Windows may warn you
+   about it. The checksum of the download is on the release page. Later versions come by themselves, with the **Update** button.
 3. Wait about a minute, once, while it gets [ViceRPF](https://github.com/0x000NULL/vicerpf) and reads the clothes from your game.
 4. Check the folder on the left, below **Target**. It has to be that of your runner; **Which folder?** explains it. If **Tools** opens by itself, install what it asks for.
 5. Choose **New piece**, pick a blank or another garment, add a color, a pattern and your design, give it a name and choose **Add to game**.

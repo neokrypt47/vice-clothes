@@ -1,8 +1,8 @@
 //! Installs and updates what the pieces need, from where it is published: VISE in the folder of the runner,
-//! and ViceRPF in this program's own folder.
+//! and ViceRPF in this program's own folder. The program itself is one of them, see `own.rs`.
 //!
-//! Only the newest release of these two pages on GitHub is taken, and only if it has the checksum GitHub
-//! gives for it. Every change can be taken back as long as nothing else changed the files since.
+//! Only the newest release of these pages on GitHub is taken, and only if it has the checksum GitHub
+//! gives for it. Every change of a tool can be taken back as long as nothing else changed the files since.
 
 use std::{
     collections::BTreeMap, fs, io::{Cursor, Read, Write}, path::Path, sync::{LazyLock, Mutex, OnceLock},
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::{Answer, Changes, aside, bench, catalog, clothes::{self, commit, sha}, data, files::{is_name, read}, hold::hold, places::{EXES, Folder, is_nested}};
+use crate::{Answer, Changes, aside, bench, catalog, clothes::{self, commit, sha}, data, files::{is_name, read}, hold::hold, own, places::{EXES, Folder, is_nested}};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -31,18 +31,20 @@ pub const VICERPF: &str = "vicerpf.exe";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Id { Vise, Vicerpf }
+pub enum Id { App, Vise, Vicerpf }
 
 impl Id {
+    const ALL: [Id; 3] = [Id::App, Id::Vise, Id::Vicerpf];
     fn name(self) -> &'static str {
-        match self { Id::Vise => "VISE", Id::Vicerpf => "ViceRPF" }
+        match self { Id::App => own::NAME, Id::Vise => "VISE", Id::Vicerpf => "ViceRPF" }
     }
     fn repo(self) -> &'static str {
-        match self { Id::Vise => "letilav0/VISE", Id::Vicerpf => "0x000NULL/vicerpf" }
+        match self { Id::App => own::REPO, Id::Vise => "letilav0/VISE", Id::Vicerpf => "0x000NULL/vicerpf" }
     }
-    /// The package, without ".zip". It has a folder of this name in it.
+    /// The package, without ".zip". That of a tool has a folder of this name in it.
     fn package(self, version: &str) -> String {
         match self {
+            Id::App => format!("Vice-Clothes-{version}-windows-x64"),
             Id::Vise => format!("VISE-Runner-Bundle-{version}-windows-x64"),
             Id::Vicerpf => format!("vicerpf-v{version}-windows-x64"),
         }
@@ -76,16 +78,17 @@ fn newer(version: &str, than: Option<&str>) -> bool {
 const OFFLINE: &str = "GitHub cannot be reached. Check your internet connection.";
 
 fn client() -> Result<Client> {
-    Ok(Client::builder().https_only(true).referer(false).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(600))
+    Ok(Client::builder().https_only(own::TRIAL.is_none()).referer(false).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(600))
         .user_agent(concat!("Vice-Clothes/", env!("CARGO_PKG_VERSION")))
         .redirect(Policy::custom(|to| {
-            let known = to.url().host_str().is_some_and(|host| host == "github.com" || host.ends_with(".githubusercontent.com"));
+            let known = to.url().host_str().is_some_and(|host| ["github.com", "api.github.com"].contains(&host) || host.ends_with(".githubusercontent.com"));
             if known && to.previous().len() < 5 { to.follow() } else { to.stop() }
         })).build()?)
 }
 
 fn get(url: &str) -> Result<Response> {
-    let answer = client()?.get(url).send().map_err(|e| anyhow!(if e.is_timeout() { "GitHub did not answer in time. Try again." }
+    let trial = own::TRIAL.filter(|_| url.contains(own::REPO)).map(|(from, _)| format!("{from}{}", &url[url.find(own::REPO).unwrap_or(0)..]));
+    let answer = client()?.get(trial.as_deref().unwrap_or(url)).send().map_err(|e| anyhow!(if e.is_timeout() { "GitHub did not answer in time. Try again." }
         else { OFFLINE }))?;
     match answer.status() {
         StatusCode::OK => Ok(answer),
@@ -113,8 +116,12 @@ fn latest(id: Id) -> Result<Release> {
     Ok(release)
 }
 
+fn address(id: Id, release: &Release) -> String {
+    format!("https://github.com/{}/releases/download/{}/{}.zip", id.repo(), release.tag, id.package(&release.version))
+}
+
 fn download(id: Id, release: &Release, step: &dyn Fn(u64)) -> Result<Vec<u8>> {
-    let url = format!("https://github.com/{}/releases/download/{}/{}.zip", id.repo(), release.tag, id.package(&release.version));
+    let url = address(id, release);
     let mut answer = get(&url)?;
     let (mut bytes, mut part, mut shown) = (Vec::with_capacity(release.size as usize), vec![0; 256 * 1024], 101);
     loop {
@@ -439,6 +446,7 @@ fn tool(data: &Path, id: Id, root: &Path) -> Tool {
             (root.join("vise_core.dll").is_file().then(|| vise_version(root).unwrap_or_default()), missing)
         }
         Id::Vicerpf => (vicerpf_version(root), false),
+        Id::App => (Some(own::HAVE.to_owned()), false),
     };
     let latest = LATEST.lock().unwrap().get(id.name()).map(|r| r.version.clone());
     let old = id == Id::Vise && clothes::old_vise(root).is_some();
@@ -457,6 +465,7 @@ fn home(data: &Path, id: Id, config: &Folder) -> Option<std::path::PathBuf> {
     match id {
         Id::Vise => (!config.root.as_os_str().is_empty()).then(|| config.root.clone()),
         Id::Vicerpf => Some(data.join("tools")),
+        Id::App => Some(data.to_owned()),
     }
 }
 
@@ -469,7 +478,7 @@ pub struct Tools {
 
 fn state(config: &Folder, failure: Option<String>) -> Result<Tools> {
     let data = data()?;
-    let tools = [Id::Vise, Id::Vicerpf].into_iter().filter_map(|id| Some(tool(&data, id, &home(&data, id, config)?))).collect();
+    let tools = Id::ALL.into_iter().filter_map(|id| Some(tool(&data, id, &home(&data, id, config)?))).collect();
     Ok(Tools { tools, failure })
 }
 
@@ -478,7 +487,7 @@ fn state(config: &Folder, failure: Option<String>) -> Result<Tools> {
 pub async fn tools(config: Folder, look: bool) -> Answer<Tools> {
     aside(move || {
         let failure = look.then(|| std::thread::scope(|s| {
-            let asked: Vec<_> = [Id::Vise, Id::Vicerpf].map(|id| s.spawn(move || latest(id))).into_iter().collect();
+            let asked: Vec<_> = Id::ALL.map(|id| s.spawn(move || latest(id))).into_iter().collect();
             asked.into_iter().filter_map(|a| a.join().ok()?.err()).map(|e| format!("{e:#}")).next()
         })).flatten();
         state(&config, failure)
@@ -540,7 +549,22 @@ fn use_vicerpf(data: &Path, place: &clothes::Place, exe: Vec<u8>, version: &str,
     change(data, Id::Vicerpf, &place.tools, vicerpf_version(&place.tools), Files::from([(VICERPF.to_owned(), exe)]))
 }
 
+/// A new version of this program. It is there at the next start.
+fn update_app() -> Result<()> {
+    let id = Id::App;
+    show(&format!("Checking for {}…", id.name()), None, None);
+    let release = latest(id)?;
+    let version = &release.version;
+    ensure!(newer(version, Some(own::HAVE)), "{} {} is the newest version.", id.name(), own::HAVE);
+    let signature = get(&format!("{}.sig", address(id, &release))).with_context(|| format!("There is no signature for version {version}, so nothing was changed"))?;
+    own::signed(version, &release.sha256, signature)?;
+    let bytes = download(id, &release, &|percent| show(&format!("Downloading {version}…"), Some(percent * 90 / 100), None))?;
+    show(&format!("Installing {version}…"), Some(90), Some(99));
+    own::install(version, unpack(&bytes, id.name())?)
+}
+
 fn update(data: &Path, id: Id, config: &Folder) -> Result<()> {
+    if id == Id::App { return update_app() }
     let root = home(data, id, config).context("Choose a folder with a game first.")?;
     let place = bench::place(config)?;
     ensure!(root.is_dir(), "This folder is not there: {}", root.display());
@@ -565,15 +589,19 @@ fn update(data: &Path, id: Id, config: &Folder) -> Result<()> {
             let exe = package.remove(VICERPF).context("The package is incomplete.")?;
             use_vicerpf(data, &place, exe, &version, share)
         }
+        Id::App => Ok(()),
     }
 }
 
 #[tauri::command]
-pub async fn tool_update(changes: State<'_, Changes>, config: Folder, id: Id) -> Answer<Tools> {
-    changes.make(move || {
+pub async fn tool_update(app: AppHandle, changes: State<'_, Changes>, config: Folder, id: Id) -> Answer<Tools> {
+    let now = changes.make(move || {
         update(&data()?, id, &config)?;
+        if id == Id::App { own::start_new()? }
         state(&config, None)
-    }).await
+    }).await?;
+    if id == Id::App { app.exit(0) }
+    Ok(now)
 }
 
 /// Takes the last change back.
@@ -782,6 +810,8 @@ mod tests {
         let hash = format!("sha256:{}", "A".repeat(64));
         let name = "VISE-Runner-Bundle-0.9.11-windows-x64.zip";
         let good = select(Id::Vise, &release("v0.9.11", name, Some(&hash))).unwrap();
+        let own = select(Id::App, &release("v1.4.0", "Vice-Clothes-1.4.0-windows-x64.zip", Some(&hash))).unwrap();
+        assert_eq!(address(Id::App, &own), "https://github.com/neokrypt47/vice-clothes/releases/download/v1.4.0/Vice-Clothes-1.4.0-windows-x64.zip");
         assert_eq!((good.version.as_str(), good.sha256), ("0.9.11", "a".repeat(64)));
         assert!(select(Id::Vise, &release("v0.9.11", name, None)).is_err());
         assert!(select(Id::Vise, &release("v0.9.11", name, Some("sha256:12"))).is_err());

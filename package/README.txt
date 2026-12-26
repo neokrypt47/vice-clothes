@@ -29,6 +29,8 @@ Tools          installs and updates what the pieces need, from GitHub:
                  ViceRPF  in this program              github.com/0x000NULL/vicerpf
                It opens by itself if something is missing or too old.
                "Back to ..." undoes the last update.
+Update to ...  gets a new version of this program, if there is one. It takes only
+               updates signed with the key of Vice Clothes.
 Export         writes the pieces you tick to one file:
                  .asi       for the game, everything in one file
                  .clothing  to change the pieces in another editor

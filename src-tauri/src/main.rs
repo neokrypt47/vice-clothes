@@ -15,6 +15,7 @@ mod clothes;
 mod files;
 mod game;
 mod hold;
+mod own;
 mod places;
 mod shape;
 mod texture;
@@ -66,6 +67,7 @@ fn data() -> anyhow::Result<PathBuf> {
 }
 
 fn main() {
+    if !own::begin() { return }
     // A second start only shows the window of the first.
     let first = tauri_plugin_single_instance::init(|app, _, _| {
         for window in app.webview_windows().values() {

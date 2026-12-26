@@ -15,6 +15,8 @@ $from = @{ $PSScriptRoot = 'src'; ([IO.Path]::GetFullPath($rustup)) = 'rust'; ([
 $flags = @($from.GetEnumerator() | ForEach-Object { "--remap-path-prefix=$($_.Key)=$($_.Value)" }) + '-Clink-arg=/PDBALTPATH:%_PDB%'
 $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
 $env:CFLAGS = $env:CXXFLAGS = "/d1trimfile:$([IO.Path]::GetFullPath($cargo))\"
+# A program for trying out updates is no release.
+$env:VICE_CLOTHES_TRIAL = $env:VICE_CLOTHES_TRIAL_KEY = $null
 $env:CARGO_TARGET_DIR = "$PSScriptRoot\src-tauri\target"
 Push-Location src-tauri
 try { Invoke-Step 'The program' { cargo build --release --locked } } finally { Pop-Location }

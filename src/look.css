@@ -102,6 +102,7 @@ select { max-width: 100%; }
 #side #which { min-height: 0; margin: -2px 0 0; padding: 2px; color: #dbe9e4; font-size: 13px; font-weight: 400; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 #side #which:hover { color: var(--tape); }
 #side #tools { display: flex; justify-content: space-between; align-items: center; }
+#side #renew { width: 100%; margin-top: 16px; }
 #side option { color: var(--ink); }
 #side :focus-visible { outline-color: var(--tape); }
 mark { padding: 0 7px; border-radius: 2px; background: var(--tape); color: #211a00; font-size: 12px; }

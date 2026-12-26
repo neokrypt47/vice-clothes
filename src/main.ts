@@ -10,7 +10,7 @@ import './look.css'
 
 interface Places { places: Folder[]; root: string; game: string }
 interface Tool {
-  id: 'vise' | 'vicerpf'; name: string; page: string; have: string | null; latest: string | null
+  id: 'app' | 'vise' | 'vicerpf'; name: string; page: string; have: string | null; latest: string | null
   action: 'Install' | 'Update' | 'Repair' | null; needed: boolean; back: string | null
 }
 interface Tools { tools: Tool[]; failure: string | null }
@@ -46,12 +46,14 @@ function folderChoices(): [string, string][] {
 function drawSide(): void {
   const { view, pieces, library, ready, draft, editing } = now()
   const on = (yes: boolean) => yes ? ' aria-current="page"' : ''
-  const news = box.tools.some(tool => tool.needed) ? 'needed' : box.tools.some(tool => tool.action) ? 'update' : ''
+  const news = box.tools.some(tool => tool.needed) ? 'needed' : box.tools.some(tool => tool.action && tool.id !== 'app') ? 'update' : ''
   const { root, game } = work.folder
+  const update = box.tools.find(tool => tool.id === 'app' && tool.action)?.latest
   byId('side')!.innerHTML = `<p class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M14 6 4 12l4 9 5-3v16h14V18l5 3 4-9-10-6c-1 4-11 4-12 0z"/><path d="M20 13v19"/></svg>Vice<br>Clothes</p>
     <nav><button type="button" data-do="back"${on(!editing && view === 'clothes')}>Your clothes<span>${pieces || ''}</span></button>
       <button type="button" data-do="library"${on(!editing && view === 'library')}>Archive<span>${library || ''}</span></button>
       <button type="button" data-do="new" id="clothes-new"${on(editing)}${ready ? inert() : ' disabled'}>${draft ? 'Your draft' : 'New piece'}</button></nav>
+    ${update ? `<button type="button" class="go" id="renew" data-get="app"${inert()}>Update to ${safe(update)}</button>` : ''}
     <label for="place">Target</label><select id="place"${inert()}>${choices(folderChoices(), known.root)}</select>
     <button type="button" class="plain" id="which">Which folder?</button>
     <p id="where" title="${safe(root)}">${safe(root || 'Export only, no game.')}</p>
@@ -61,6 +63,7 @@ function drawSide(): void {
 }
 
 const PURPOSE: Record<Tool['id'], string> = {
+  app: 'This program. Takes only signed updates.',
   vise: 'Loads your clothes in the game.',
   vicerpf: 'Builds the game files.',
 }
@@ -206,6 +209,7 @@ async function lookAtTools(online: boolean): Promise<void> {
     try {
       const answer = await invoke<Tools>('tools', { config: folder, look })
       if (folder === work.folder && !running) box = answer
+      greet(answer.tools.find(tool => tool.id === 'app')?.have)
     } finally {
       asking = false
       drawSide()
@@ -213,18 +217,30 @@ async function lookAtTools(online: boolean): Promise<void> {
   }
 }
 
+/** After an update: which version this is now. */
+function greet(version?: string | null): void {
+  const before = localStorage.getItem('version')
+  if (!version || version === before) return
+  localStorage.setItem('version', version)
+  if (before && !byId('word')!.textContent) say(`Vice Clothes is updated to ${version}.`)
+}
+
 async function changeTool(id: string, back: boolean): Promise<void> {
   const before = box.tools.find(tool => tool.id === id)
   if (!before) return
+  const draft = id === 'app' && unsaved()
+  if (draft && !await ask('Update without saving?', [`${draft} is not saved yet.`], 'Update')) return
   hush()
   await run(async () => {
     box = await invoke<Tools>(back ? 'tool_back' : 'tool_update', { config: work.folder, id })
+    // It closes, and the new version opens.
+    if (id === 'app') return
     // The clothes are read with ViceRPF, so with another one they may be others.
     if (id === 'vicerpf') forget()
     const have = box.tools.find(tool => tool.id === id)?.have
     say(!back ? `${before.name} ${have ?? ''} is ready.` : have ? `${before.name} is ${have} again.` : `${before.name} is removed.`)
     toolsShown = true
-  }, back ? `Putting ${before.name} back…` : `Getting ${before.name}…`)
+  }, back ? `Putting ${before.name} back…` : id === 'app' ? `Updating ${before.name}…` : `Getting ${before.name}…`)
 }
 
 // ---- what someone does ----

@@ -1,5 +1,11 @@
 # Changes
 
+## 1.3.0
+
+- **Vice Clothes updates itself.** When there is a new version, a button on the left gets it from this page and starts it again.
+- **Only signed updates are taken.** Each release is signed with a key that is not on GitHub. Before anything is replaced, the program
+  checks the signature and the checksum, and that the new version starts on your PC.
+
 ## 1.2.3
 
 - **Fixed: clothes were blank when worn with LarpMoreBetter and VISE 0.9.10.** VISE did not find the folder of the game there.
