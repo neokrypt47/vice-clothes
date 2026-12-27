@@ -4,7 +4,7 @@
 //! place of its name. Which archive has it is looked up, and so is the name where one is needed: the game comes with
 //! lists of its own files.
 
-use std::{collections::{BTreeSet, HashMap}, fs, path::{Path, PathBuf}, sync::LazyLock};
+use std::{collections::{BTreeSet, HashMap}, fs, path::{Path, PathBuf}, sync::{LazyLock, Mutex}};
 
 use anyhow::{Context, Result, ensure};
 use regex::bytes::Regex;
@@ -13,12 +13,12 @@ use serde::Deserialize;
 use crate::{catalog::{Reader, all, files}, clothes::joaat};
 
 /// What a print is called and looks like, the tiles of the shops, the garments. A piece is added to these three.
-const TABLES: [u64; 3] = [0x1B79_70FC_ED1D_FAE8, 0x6AB8_1B1B_19B6_74E2, 0xF06B_207F_E115_DD02];
+pub const TABLES: [u64; 3] = [0x1B79_70FC_ED1D_FAE8, 0x6AB8_1B1B_19B6_74E2, 0xF06B_207F_E115_DD02];
 /// An archive in one of the archives, and the file in there.
-const ITEMS: [u64; 2] = [0xF2FF_6F6F_5C55_64C9, 0x9DB3_B261_41D4_E80C];
+pub const ITEMS: [u64; 2] = [0xF2FF_6F6F_5C55_64C9, 0x9DB3_B261_41D4_E80C];
 const STOCK: [u64; 2] = [0x382B_C5C7_0EAD_9405, 0x09FF_881E_9929_5558];
 /// Texts in general, of the shops, of clothes, and of more clothes.
-const TEXTS: [[u64; 2]; 4] = [
+pub const TEXTS: [[u64; 2]; 4] = [
     [0x8410_E9BB_60B9_8D7E, 0x0691_1816_43BA_CE08], [0x8410_E9BB_60B9_8D7E, 0x5D9E_90B6_D169_5111],
     [0x8410_E9BB_60B9_8D7E, 0x464D_6808_49AB_C702], [0x4C1F_373F_979F_756C, 0x7F26_CF02_2725_C232],
 ];
@@ -81,7 +81,7 @@ pub fn number(name: &str) -> u64 {
 }
 
 /// The files with this ending in a folder and those in it, up to so many levels down.
-fn ending(dir: &Path, end: &str, levels: usize, out: &mut Vec<PathBuf>) {
+pub fn ending(dir: &Path, end: &str, levels: usize, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(end)) { out.push(path) }
@@ -121,11 +121,15 @@ pub fn find(reader: &Reader, work: &Path, step: &dyn Fn()) -> Result<Files> {
     let size = |path: &Path| fs::metadata(path).map_or(u64::MAX, |m| m.len());
     let wanted: BTreeSet<u64> = TABLES.into_iter().chain([ITEMS[0], STOCK[0], PLACES]).chain(TEXTS.map(|t| t[0])).chain(MODELS).collect();
     let wanted = &wanted;
+    let unread = &Mutex::new(None::<String>);
     let lists = all(archives.iter().map(|archive| Box::new(move || {
         #[derive(Deserialize)]
         struct Entry { hash: String }
         // One that cannot be read has nothing for us, or the search below says what is missing.
-        let list = reader.run(&["ls".as_ref(), "--json".as_ref(), archive.as_ref()]).unwrap_or_default();
+        let list = reader.run(&["ls".as_ref(), "--json".as_ref(), archive.as_ref()]).unwrap_or_else(|error| {
+            unread.lock().unwrap().get_or_insert_with(|| format!("{}: {error:#}", relative(game, archive)));
+            vec![]
+        });
         Ok(String::from_utf8_lossy(&list).lines().filter_map(|l| u64::from_str_radix(&serde_json::from_str::<Entry>(l).ok()?.hash, 16).ok())
             .filter(|n| wanted.contains(n)).map(|n| (n, relative(game, archive))).collect::<Vec<_>>())
     }) as Box<dyn FnOnce() -> Result<_> + Send + '_>).collect(), 6)?;
@@ -134,7 +138,11 @@ pub fn find(reader: &Reader, work: &Path, step: &dyn Fn()) -> Result<Files> {
     let mut home: HashMap<u64, String> = HashMap::new();
     for (n, archive) in lists.into_iter().flatten() { home.entry(n).or_insert(archive); }
     let at = |n: u64, end: &str| home.get(&n).map(|archive| format!("{archive}/{n:016x}.{end}"));
-    let need = |n: u64, end: &str| at(n, end).context("This version of the game has its clothes in other files, which this program does not know yet.");
+    let unread = unread.lock().unwrap().clone();
+    let need = |n: u64, end: &str| at(n, end).with_context(|| match &unread {
+        Some(why) => format!("ViceRPF cannot read all of the game’s files. {why}"),
+        None => "This version of the game has its clothes in other files, which this program does not know yet.".to_owned(),
+    });
     let inside = |[archive, file]: [u64; 2], end: &str| Ok::<_, anyhow::Error>(format!("{}/{file:016x}.{end}", need(archive, "rpf")?));
     let tables = [need(TABLES[0], "zmt")?, need(TABLES[1], "zmt")?, need(TABLES[2], "zmt")?];
     let top: Vec<&PathBuf> = archives.iter().filter(|a| a.parent() == Some(game)).collect();

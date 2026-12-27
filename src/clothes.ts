@@ -36,6 +36,7 @@ export interface Piece {
   id: string
   name: string
   price: number
+  automatic?: boolean
   base: Pair<string>
   section: string
   stores: string[] | null
@@ -44,8 +45,43 @@ export interface Piece {
   tintedTile?: boolean
   thumb?: string | null
 }
-/** `limit`: how many items one game can have. */
-export interface ClothesList { ready: boolean; limit?: number; outdated?: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; catalog: Catalog | null }
+/** `limit`: how many items one game can have. `taken`: how many of them other mods have. */
+export interface ClothesList { ready: boolean; limit?: number; taken?: number; outdated?: boolean; problem: string | null; note?: string | null; shelf?: boolean; pieces: Piece[]; catalog: Catalog | null }
+
+/** A garment of another mod. `garment`: the one of the game that it is or is like, by its place in the catalog, and that of its color. */
+export interface Other { automatic?: boolean; id: string; name: string; color: string; rgb: string; garment: [number, number] | null; areas: Pair<string>[]; at?: number[][][]; thumb?: string | null }
+/** `pack`: it is an `.asi` with pieces, with this name. `alone`: what it has only shows in the game. */
+export interface Mod { name: string; pieces: Other[]; pack: string | null; alone: boolean }
+
+/** Show the installed material on the same base in the studio. Keep the original
+ * catalog intact so switching folders or removing a mod restores the stock shade. */
+export function withFabrics(stock: Catalog, mods: Mod[]): Catalog {
+  const garments = stock.garments.slice()
+  for (const mod of mods) for (const piece of mod.pieces) {
+    if (!piece.garment || isNew(piece) || mod.pack) continue
+    const [g, c] = piece.garment
+    const garment = garments[g], color = garment?.colors[c]
+    if (!color) continue
+    // Match the active preset copied by the installer, per wearer.
+    const updated = { ...color, rgb: piece.rgb }
+    for (const who of ['m', 'f'] as const) {
+      const item = color[who]
+      if (!item || !piece.at?.length || !piece.areas.some(area => area[who])) continue
+      const areas = item.areas.map((area, i) => {
+        const at = piece.at?.[i]
+        if (!piece.areas[i]?.[who] || !at?.length) return area
+        const [a, b, , d, e] = at[0]
+        const determinant = Math.abs(a * e - b * d)
+        const wide = determinant > 0 && Math.min(Math.abs(e) + Math.abs(d), Math.abs(a) + Math.abs(b)) > 0.6 * determinant
+        return { ...area, at, wide, place: undefined }
+      })
+      updated[who] = { ...item, areas }
+    }
+    if (garment === stock.garments[g]) garments[g] = { ...garment, colors: garment.colors.slice() }
+    garments[g].colors[c] = updated
+  }
+  return { ...stock, garments }
+}
 
 export interface DraftArea {
   mode: Mode
@@ -63,6 +99,7 @@ export interface Draft {
   library?: boolean
   name: string
   price: number
+  automatic?: boolean
   base: Pair<string>
   section: string
   stores: string[] | null
@@ -126,9 +163,37 @@ export function secondItems(area: DraftArea, a: GuideArea, b: GuideArea): Item[]
 /** How many of the game's places it takes: one for each person it is for. */
 export const slotsOf = (base: Pair<string>) => (base.m ? 1 : 0) + (base.f ? 1 : 0)
 /** The places of a game. `without`: a piece that does not count, because it is saved again. */
-export function slots({ pieces, limit = 60 }: Pick<ClothesList, 'pieces' | 'limit'>, without = ''): { used: number; free: number; limit: number } {
-  const used = pieces.reduce((sum, piece) => sum + (piece.id === without ? 0 : slotsOf(piece.base)), 0)
+export function slots({ pieces, limit = 60, taken = 0 }: Pick<ClothesList, 'pieces' | 'limit' | 'taken'>, without = ''): { used: number; free: number; limit: number } {
+  const used = pieces.reduce((sum, piece) => sum + (piece.id === without ? 0 : slotsOf(piece.base)), taken)
   return { used, free: Math.max(0, limit - used), limit }
+}
+
+/** Whether a mod adds it, or else only changes one of the game's. */
+export const isNew = ({ id }: Other) => id.startsWith('0x')
+/** Who has another mod's garment on. */
+export function wearerOfOther(other: Other, color: GarmentColor): Who {
+  const first = lead(color)
+  return other.areas.some(area => area[first]) || !other.areas.some(area => area[second(first)]) ? first : second(first)
+}
+
+/** A draft that starts as a garment of another mod. `sources` has its prints, by their names. */
+export function draftOf(other: Other, color: GarmentColor, sources: Map<string, string | null>): Draft {
+  const items = usable(color)
+  const who = lead(color)
+  const picture = (name?: string | null): Item[] => {
+    const src = name && sources.get(name)
+    return src ? [{ kind: 'picture', x: 0.5, y: 0.5, w: 1, ratio: 1, turn: 0, src } as Item] : []
+  }
+  return {
+    id: '', name: other.name.slice(0, 60), price: 45, base: { m: items.m?.item ?? null, f: items.f?.item ?? null }, section: items[who]!.section, stores: null,
+    areas: newAreas(color).map((area, i) => {
+      const own = other.areas[i] ?? {}
+      const [first, then] = [picture(own[who] ?? own[second(who)]), own[who] ? picture(own[second(who)]) : []]
+      // What a mod leaves as it is stays, and what a new garment does not have is empty.
+      if (!first.length) return { ...area, mode: isNew(other) ? 'none' : 'keep', items: [], other: null }
+      return { ...area, mode: 'picture', items: first, other: then.length && own.m !== own.f ? then : area.other }
+    }),
+  }
 }
 
 /** Whether anything of it is seen. */

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::{blanks, game, clothes::joaat, shape, texture::{self, Image, Store}};
 
 /// Grows when something here makes other data.
-const VERSION: u32 = 4;
+const VERSION: u32 = 6;
 const STAMP: &str = "made-from.json";
 /// All that `make` leaves, the stamp last.
 const FILES: [&str; 5] = ["catalog.json", "models.json", "tables.zip", "tables.rpf", STAMP];
@@ -141,13 +141,13 @@ fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
 }
 
 /// The contents of the first element of this name.
-fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+pub fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let at = text.find(&format!("<{name}"))?;
     let from = at + text[at..].find('>')? + 1;
     Some(&text[from..from + text[from..].find('<')?])
 }
 
-fn number(text: &str) -> Option<u32> {
+pub fn number(text: &str) -> Option<u32> {
     u32::from_str_radix(text.strip_prefix("0x")?, 16).ok()
 }
 
@@ -176,19 +176,28 @@ fn times(a: &Matrix, b: &Matrix) -> Matrix {
 }
 
 /// A layer of a print setup.
-struct Layer {
-    key: u64,
+pub struct Layer {
+    pub key: u64,
     flags: u8,
-    colors: [u32; 3],
+    pub colors: [u32; 3],
     /// From the garment to the picture.
     place: Matrix,
     /// 0: all over the garment, 1: the chest and back seen straight on.
     set: u32,
 }
 
+impl Layer {
+    pub fn placement(&self) -> Vec<f64> {
+        let mut at: Vec<f64> = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)].iter()
+            .map(|&(i, k)| (self.place[i][k] * 10000.0).round_ties_even() / 10000.0 + 0.0).collect();
+        if self.set == 1 { at.push(1.0); }
+        at
+    }
+}
+
 const LAYER: &str = "<Item type=\"_0x77F0121D\">";
 
-fn layers(block: &str) -> Option<Vec<Layer>> {
+pub fn layers(block: &str) -> Option<Vec<Layer>> {
     let whole = matrix(value(block, "_0x6E8249BF")?)?;
     block.split(LAYER).skip(1).map(|l| Some(Layer {
         key: key(value(l, "_0x5ADAFF50")?)?,
@@ -200,9 +209,9 @@ fn layers(block: &str) -> Option<Vec<Layer>> {
 }
 
 /// A clothing record: the text, and the one it takes what it does not have from.
-struct Record<'a> {
-    text: &'a str,
-    above: Option<u32>,
+pub struct Record<'a> {
+    pub text: &'a str,
+    pub above: Option<u32>,
 }
 
 /// The numbers in pairs: an item and its section.
@@ -229,11 +238,81 @@ fn stock(text: &str) -> Result<Stock> {
     Ok(Stock { sets, lists })
 }
 
-type Words = HashMap<u32, String>;
+pub type Words = HashMap<u32, String>;
 
-fn words(text: &str) -> Result<Words> {
+pub fn words(text: &str) -> Result<Words> {
     let list: HashMap<String, Value> = serde_json::from_str(text)?;
     Ok(list.into_iter().filter_map(|(k, v)| Some((number(&k).unwrap_or_else(|| joaat(&k)), v.as_str()?.to_owned()))).collect())
+}
+
+/// The numbers of the texts for the name and the color of each item.
+pub fn labels(names: &str) -> HashMap<u32, [Option<u32>; 2]> {
+    let label = |text: &str, kind: u32| text.split("<type>").skip(1).find_map(|t| {
+        (number(t.split('<').next()?)? == kind).then(|| t.split("<_0x33429E55 n=\"1\">").nth(1).and_then(|t| items(t).next()).and_then(number)).flatten()
+    });
+    names.split("type=\"_0xBE8D71A3\">").skip(1).filter_map(|t| {
+        let t = t.split("</_0x063FA3F2>").next()?;
+        Some((number(value(t, "kEY")?)?, [label(t, NAME), label(t, COLOR)]))
+    }).collect()
+}
+
+/// The wardrobe shows an item's own picture where it has one, and else its tile. VISE copies that picture to an added item. So each of
+/// these items (with its section) that has one gets another to copy from, without a picture. That one is the same to the game, or lacks some of
+/// the marks that only a few special garments have. Best is one with the same marks, then one of the same section.
+pub fn stands(names: &str, items: &[(u32, String)]) -> BTreeMap<String, String> {
+    let wanted: HashSet<u32> = items.iter().map(|i| i.0).collect();
+    let mut pictured: HashMap<u32, bool> = HashMap::new();
+    for text in names.split("type=\"_0xBE8D71A3\">").skip(1) {
+        let text = text.split("</_0x063FA3F2>").next().unwrap_or_default();
+        let Some(n) = value(text, "kEY").and_then(number).filter(|n| wanted.contains(n)) else { continue };
+        *pictured.entry(n).or_default() |= text.contains("<_0xC583E822") || text.contains("type=\"_0xC583E822\"");
+    }
+    // What the game knows of an item, without its number and that of its name, and its marks: for whom it is, and others.
+    let mut about: HashMap<u32, (String, BTreeSet<&str>)> = HashMap::new();
+    for text in names.split("type=\"_0x78A842AD\">").skip(1) {
+        let text = text.split("</_0x063FA3F2>").next().unwrap_or_default();
+        let Some(n) = value(text, "kEY").and_then(number).filter(|n| pictured.contains_key(n)) else { continue };
+        let Some(marks) = between(text, "<_0xF964BFB7 ", "</_0xF964BFB7>") else { continue };
+        let mut rest = text.replace(marks, "").replace(&hex(n), "");
+        if let Some(own) = value(text, "_0xA56A5DFC") { rest = rest.replace(own, "") }
+        about.insert(n, (rest, marks.split("<kEY>").skip(1).filter_map(|m| m.split('<').next()).collect()));
+    }
+    let mut free: HashMap<&str, Vec<&(u32, String)>> = HashMap::new();
+    for item in items.iter().filter(|i| pictured.get(&i.0) == Some(&false)) {
+        if let Some((text, _)) = about.get(&item.0) { free.entry(text).or_default().push(item) }
+    }
+    items.iter().filter(|i| pictured.get(&i.0) == Some(&true)).filter_map(|(n, section)| {
+        let (text, marks) = about.get(n)?;
+        let fits = free.get(text.as_str())?.iter().rev().filter(|f| !about[&f.0].1.is_empty() && about[&f.0].1.is_subset(marks));
+        Some((hex(*n), hex(fits.max_by_key(|f| (about[&f.0].1.len(), f.1 == *section))?.0)))
+    }).collect()
+}
+
+/// The print setups by their numbers.
+pub fn print_blocks(prints: &str) -> HashMap<u32, &str> {
+    prints.split("\n    <Item type=\"_0x40E79F52\">").skip(1).filter_map(|b| Some((number(value(b, "_0xACEC22BE")?)?, b))).collect()
+}
+
+/// The clothing records by the numbers of their items.
+pub fn records(text: &str) -> HashMap<u32, Record<'_>> {
+    text.split("<_0x65121749>").skip(1).filter_map(|text| {
+        Some((text.get(..10).and_then(number)?, Record { text, above: between(text, "<_0x080EEC39>", "<").and_then(number) }))
+    }).collect()
+}
+
+/// The colors of the shop's tiles, by item.
+pub fn tiles(text: &str) -> HashMap<u32, u32> {
+    text.split("\n    <Item key=\"").skip(1)
+        .filter_map(|t| Some((number(t.get(..10)?)?, value(t.split("\n    </Item>").next()?, "_0xFBA9FC9E")?.parse().ok()?))).collect()
+}
+
+impl Record<'_> {
+    /// The number of the print setup, for a garment that has one.
+    pub fn printed(&self) -> Option<u32> {
+        const TAG: &str = "0xD9F1087B</_0x6098A50E>";
+        let after = self.text[self.text.find(TAG)? + TAG.len()..].trim_start().strip_prefix("<_0x063FA3F2 n=\"1\">")?.trim_start().strip_prefix("<Item>")?;
+        after.get(..10).and_then(number)
+    }
 }
 
 // ---- the catalog ----
@@ -335,32 +414,33 @@ impl Kinds {
 }
 
 /// The picture a print shows, and the colors it is filled with.
-type Print = (u64, [u32; 3]);
+pub type Print = (u64, [u32; 3]);
 
-fn print_name((key, colors): &Print) -> String {
+pub fn print_name((key, colors): &Print) -> String {
     if *colors == [0; 3] { format!("{key:016x}") } else { format!("{key:016x}-{:08x}-{:08x}-{:08x}", colors[0], colors[1], colors[2]) }
 }
 
-fn print_of(name: &str) -> Option<Print> {
+pub fn print_of(name: &str) -> Option<Print> {
     let mut parts = name.split('-');
     let key = parts.next().filter(|p| p.len() == 16).and_then(|p| u64::from_str_radix(p, 16).ok())?;
     let colors: Vec<u32> = parts.map(|p| u32::from_str_radix(p, 16).ok()).collect::<Option<_>>()?;
     Some((key, if colors.is_empty() { [0; 3] } else { colors.try_into().ok()? }))
 }
 
-fn stores(game: &Path) -> Result<Vec<Store>> {
+pub fn stores(game: &Path) -> Result<Vec<Store>> {
     game::stores(game)?.iter().map(|path| Store::open(path)).collect()
 }
 
-/// A print as it is on the garment. Large ones in half their size.
-fn picture(reader: &Reader, store: &Store, index: usize, colors: [u32; 3]) -> Result<Image> {
+/// A print as it is on the garment. Large ones in half their size, if it is not to be `whole`.
+pub fn picture(reader: &Reader, store: &Store, index: usize, colors: [u32; 3], whole: bool) -> Result<Image> {
     let info = texture::info(&store.records[index]);
-    let level = usize::from(info.width >= 1024);
+    let level = usize::from(info.width >= 1024 && !whole);
     let mut image = match store.image(index, level)? {
         Some(image) => image,
         None => {
             let work = tempfile::tempdir()?;
-            let name = format!("{}/{:016x}", store.path.strip_prefix(reader.game)?.to_string_lossy().replace('\\', "/"), store.keys[index]);
+            // A store can also be one of a mod, in another folder.
+            let name = format!("{}/{:016x}", store.path.to_string_lossy().replace('\\', "/"), store.keys[index]);
             Image::from_png(&reader.convert(&name, work.path())?)?.sized(info.width >> level, info.height >> level)
         }
     };
@@ -502,23 +582,10 @@ pub fn make(tools: &Path, program: &Path, game: &Path, exe: &Path, say: &(dyn Fn
     let [prints, tiles, records, names, shop, general, menu, clothes, more]: [String; 9] = texts.try_into().map_err(|_| anyhow::anyhow!("Missing tables"))?;
     step(0, "Sorting the garments…");
 
-    let print_blocks: HashMap<u32, &str> = prints.split("\n    <Item type=\"_0x40E79F52\">").skip(1).filter_map(|b| Some((number(value(b, "_0xACEC22BE")?)?, b))).collect();
-    let mut record: HashMap<u32, Record> = HashMap::new();
-    for text in records.split("<_0x65121749>").skip(1) {
-        if let Some(n) = text.get(..10).and_then(number) {
-            record.insert(n, Record { text, above: between(text, "<_0x080EEC39>", "<").and_then(number) });
-        }
-    }
-    let tile: HashMap<u32, u32> = tiles.split("\n    <Item key=\"").skip(1)
-        .filter_map(|t| Some((number(t.get(..10)?)?, value(t.split("\n    </Item>").next()?, "_0xFBA9FC9E")?.parse().ok()?))).collect();
-    let label = |text: &str, kind: u32| text.split("<type>").skip(1).find_map(|t| {
-        (number(t.split('<').next()?)? == kind).then(|| t.split("<_0x33429E55 n=\"1\">").nth(1).and_then(items_first)).flatten()
-    });
-    fn items_first(text: &str) -> Option<u32> { items(text).next().and_then(number) }
-    let labels: HashMap<u32, [Option<u32>; 2]> = names.split("type=\"_0xBE8D71A3\">").skip(1).filter_map(|t| {
-        let t = t.split("</_0x063FA3F2>").next()?;
-        Some((number(value(t, "kEY")?)?, [label(t, NAME), label(t, COLOR)]))
-    }).collect();
+    let print_blocks = print_blocks(&prints);
+    let record = self::records(&records);
+    let tile = self::tiles(&tiles);
+    let labels = labels(&names);
     let (general, menu) = (words(&general)?, words(&menu)?);
     let mut own = words(&clothes)?;
     own.extend(words(&more)?);
@@ -553,12 +620,7 @@ pub fn make(tools: &Path, program: &Path, game: &Path, exe: &Path, say: &(dyn Fn
     let wardrobe: [HashSet<u32>; 2] = WARDROBE.map(|set| stock.sets.get(&set).into_iter().flatten().map(|p| p.0).collect());
 
     // The garments with a print, in the order of the lists.
-    let tag = "0xD9F1087B</_0x6098A50E>";
-    let printed = |n: u32| -> Option<u32> {
-        let text = record.get(&n)?.text;
-        let after = text[text.find(tag)? + tag.len()..].trim_start().strip_prefix("<_0x063FA3F2 n=\"1\">")?.trim_start().strip_prefix("<Item>")?;
-        after.get(..10).and_then(number)
-    };
+    let printed = |n: u32| record.get(&n)?.printed();
     let (mut seen, mut by_print): (HashSet<u32>, Vec<(u32, Vec<u32>)>) = Default::default();
     let mut at_print: HashMap<u32, usize> = HashMap::new();
     for (_, set, items) in &stock.lists {
@@ -602,7 +664,7 @@ pub fn make(tools: &Path, program: &Path, game: &Path, exe: &Path, say: &(dyn Fn
     step(0, "Looking at the prints…");
     let looked = AtomicUsize::new(0);
     let (pools, look) = (&pools, &|print: Print, (pool, index): (usize, usize)| -> Result<_> {
-        let bounds = picture(reader, &pools[pool], index, [0; 3])?.bounds();
+        let bounds = picture(reader, &pools[pool], index, [0; 3], false)?.bounds();
         let n = looked.fetch_add(1, Ordering::Relaxed);
         let part = |n: usize| n * 20 / total;
         if part(n + 1) > part(n) { step(part(n + 1) - part(n), "") }
@@ -630,12 +692,8 @@ pub fn make(tools: &Path, program: &Path, game: &Path, exe: &Path, say: &(dyn Fn
             let mut at: Vec<Vec<f64>> = vec![];
             for &l in &area.layers {
                 let layer = &setups[&preset][l];
-                let mut p: Vec<f64> = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)].iter()
-                    .map(|&(i, k)| (layer.place[i][k] * 10000.0).round_ties_even() / 10000.0 + 0.0).collect();
-                if layer.set == 1 {
-                    p.push(1.0);
-                    used.1 = true;
-                }
+                let p = layer.placement();
+                if layer.set == 1 { used.1 = true; }
                 if !at.contains(&p) { at.push(p) }
             }
             area.at = Some(at);
@@ -766,8 +824,10 @@ pub fn make(tools: &Path, program: &Path, game: &Path, exe: &Path, say: &(dyn Fn
         Ok(json!({"path": pool.path.strip_prefix(game)?.to_string_lossy().replace('/', "\\"), "shard": n, "last": format!("{:016x}", pool.keys.last().unwrap_or(&0)),
             "template": format!("{:016x}", pool.keys[like]), "record": pool.records[like].iter().map(|b| format!("{b:02x}")).collect::<String>()}))
     }).collect::<Result<Vec<_>>>()?;
+    let own: Vec<(u32, String)> = garments.iter().flat_map(|g| &g.colors).flat_map(|c| [&c.m, &c.f]).flatten()
+        .filter_map(|i| Some((number(i.record.as_ref().unwrap_or(&i.item))?, i.section.clone()))).collect();
     let catalog = json!({
-        "version": 1, "pools": room, "tables": source.names.iter().map(|n| [n.clone(), format!("mods/platform/{n}")]).collect::<Vec<_>>(), "stores": shown.iter().map(|s| &s.0).collect::<Vec<_>>(), "garments": garments,
+        "version": 1, "stands": stands(&names, &own), "pools": room, "tables": source.names.iter().map(|n| [n.clone(), format!("mods/platform/{n}")]).collect::<Vec<_>>(), "stores": shown.iter().map(|s| &s.0).collect::<Vec<_>>(), "garments": garments,
         "sections": sections.iter().map(|s| {
             let like: serde_json::Map<_, _> = ["m", "f"].into_iter().zip(s.like).filter_map(|(w, n)| Some((w.to_owned(), json!(hex(n?))))).collect();
             json!({"id": hex(s.id), "name": s.name, "like": like, "stores": {"m": s.stores[0], "f": s.stores[1]}})
@@ -855,7 +915,7 @@ pub fn pictures(program: &Path, game: &Path, exe: &Path, names: &[String]) -> Re
     all(names.iter().map(|name| Box::new(move || {
         let Some((key, colors)) = print_of(name) else { return Ok(None) };
         let Some((pool, index)) = pools.iter().find_map(|p| Some((p, p.find(key)?))) else { return Ok(None) };
-        Ok(Some(picture(reader, pool, index, colors)?.sized(320, 320).png()?))
+        Ok(Some(picture(reader, pool, index, colors, false)?.sized(320, 320).png()?))
     }) as Box<dyn FnOnce() -> Result<_> + Send + '_>).collect(), 8)
 }
 
@@ -896,6 +956,28 @@ mod tests {
             ("Casual Shirts", "", "Shirts"), ("Things", "Trucker Cap", "Caps & hats"), ("Things", "Thing", "Other")] {
             assert_eq!(kinds.of(section, name), kind, "{section} {name}");
         }
+    }
+
+    #[test]
+    fn a_garment_with_a_picture_gets_one_without_that_is_the_same_to_the_game() {
+        let about = |n: u32, tag: &str| {
+            let (kind, marks) = tag.split_once(' ').unwrap_or((tag, "men"));
+            let marks: String = marks.split(' ').map(|m| format!("<Item> <kEY>{m}</kEY> </Item>")).collect();
+            format!("<_0x063FA3F2 type=\"_0x78A842AD\"> <kEY>{}</kEY> <_0xA56A5DFC hex=\"1\">{n:016x}</_0xA56A5DFC> <type>{kind}</type> <_0xF964BFB7 n=\"1\"> {marks} </_0xF964BFB7> </_0x063FA3F2>", hex(n))
+        };
+        let shown = |n: u32, picture: bool| format!("<_0x063FA3F2 type=\"_0xBE8D71A3\"> <kEY>{}</kEY> {} </_0x063FA3F2>", hex(n), if picture { "<Item type=\"_0xC583E822\">" } else { "" });
+        let text = [(1, "shirt", true), (2, "shirt", false), (3, "shirt", false), (4, "cap", true), (5, "hat", false), (6, "shirt", false)].map(|(n, tag, p)| about(n, tag) + &shown(n, p)).concat();
+        let on = |shelves: &[(u32, &str)]| stands(&text, &shelves.iter().map(|(n, s)| (*n, (*s).to_owned())).collect::<Vec<_>>());
+        let one = |n: u32| BTreeMap::from([(hex(1), hex(n))]);
+        assert_eq!(on(&[(1, "b"), (2, "a"), (3, "b"), (4, "b"), (5, "b")]), one(3), "one of the same section, and none for the cap");
+        assert_eq!(on(&[(1, "c"), (2, "a"), (3, "b")]), one(2));
+        assert!(on(&[(1, "b"), (4, "b"), (5, "b")]).is_empty());
+        // Special ones have more marks. One for the other person never fits.
+        let text = [(1, "shirt men rare", true), (2, "shirt men", false), (3, "shirt women", false), (4, "shirt men old", false), (5, "shirt rare men", false)].map(|(n, tag, p)| about(n, tag) + &shown(n, p)).concat();
+        let on = |some: &[u32]| stands(&text, &some.iter().map(|n| (*n, "a".to_owned())).collect::<Vec<_>>());
+        assert_eq!(on(&[1, 2, 3, 4, 5]), one(5));
+        assert_eq!(on(&[1, 2, 3, 4]), one(2));
+        assert!(on(&[1, 3, 4]).is_empty());
     }
 
     #[test]

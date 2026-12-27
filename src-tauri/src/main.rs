@@ -15,6 +15,7 @@ mod clothes;
 mod files;
 mod game;
 mod hold;
+mod others;
 mod own;
 mod places;
 mod shape;
@@ -82,7 +83,7 @@ fn main() {
             places::places, places::set_place,
             tools::tools, tools::tool_update, tools::tool_back, tools::prepare,
             clothes::clothes_list, clothes::clothes_pictures, clothes::clothes_model, clothes::clothes_design, clothes::clothes_save, clothes::clothes_remove, clothes::clothes_move,
-            clothes::clothes_export, clothes::clothes_look, clothes::clothes_import, clothes::clothes_template, clothes::clothes_dropped,
+            clothes::clothes_export, clothes::clothes_look, clothes::clothes_import, clothes::clothes_others, clothes::clothes_others_pictures, clothes::clothes_take, clothes::clothes_template, clothes::clothes_dropped,
         ])
         .setup(|app| {
             tools::connect(app.handle());

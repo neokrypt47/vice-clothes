@@ -2,8 +2,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import * as files from '@tauri-apps/plugin-dialog'
 import {
-  design, findColor, hasBoth, lead, missing, moveItem, newAreas, second, secondItems, sectionsFor, shows, shownOn, storesWith, storeId, storeText, unchanged, usable,
-  type Catalog, type ClothesList, type Draft, type DraftArea, type Garment, type GarmentColor, type Mode, type Piece, type PieceArea, type Step, type Who,
+  design, draftOf, findColor, hasBoth, isNew, lead, missing, moveItem, newAreas, second, secondItems, sectionsFor, shows, shownOn, storesWith, storeId, storeText, unchanged, usable, wearerOfOther, withFabrics,
+  type Catalog, type ClothesList, type Draft, type DraftArea, type Garment, type GarmentColor, type Mod, type Mode, type Other, type Piece, type PieceArea, type Step, type Who,
 } from './clothes.ts'
 import { drawOnCard, dropPrints } from './card.ts'
 import type { Entry } from './float.ts'
@@ -14,7 +14,7 @@ import { drawFills, drawSheet, drawWorn, facing, insideColor, printSide, QUICK, 
 import * as studio from './studio.ts'
 import type { Print } from './studio-view.ts'
 import { drawPainted, drawTemplate, mainColor, paintOf, refit, wearerOf, type TemplatePlace } from './template.ts'
-import { fits, renderChosen, renderExport, renderGarments, renderMissing, renderPage, renderSlots, type Page } from './view.ts'
+import { fits, otherId, renderChosen, renderExport, renderGarments, renderMissing, renderPage, renderSlots, type Page } from './view.ts'
 
 /** What the window has for the page. */
 export interface Window {
@@ -35,11 +35,14 @@ const EDGE = 4
 let desk: Window
 let list: ClothesList | undefined
 let library: ClothesList | undefined
+let others: { mods: Mod[]; problem: string } | undefined
+let othersShown = BATCH
 let view: 'clothes' | 'library' = 'clothes'
 /** The pieces that are selected on the page, by their id. */
 const chosen = new Set<string>()
 let step: Step = 'design'
 let catalog: Catalog | undefined
+let stock: Catalog | undefined
 let problem = ''
 let request = 0
 let received = ''
@@ -182,7 +185,7 @@ export function page(status: string): string {
 
 function pageNow(status = ''): Page {
   const print = step === 'design' && editing ? printNow() : null
-  return { list, library, view, chosen, catalog, problem, status, locked: paused, draft, choosing, filter, shown, step, wearer, print, studio: print ? studio.state() : undefined }
+  return { list, library, others, othersShown, view, chosen, catalog, problem, status, locked: paused, draft, choosing, filter, shown, step, wearer, print, studio: print ? studio.state() : undefined }
 }
 
 /** A box on a piece was ticked, or the one for all of them. */
@@ -204,9 +207,11 @@ function drawChosen(): void {
 
 /** The game’s clothes were read again, so everything from before is old. */
 export function forget(): void {
-  catalog = undefined
-  list = library = undefined
+  stock = catalog = undefined
+  list = library = others = undefined
+  othersShown = BATCH
   guides.clear()
+  otherGuides.clear()
   models.clear()
   worn.clear()
 }
@@ -220,15 +225,49 @@ export async function refresh(): Promise<void> {
     invoke<ClothesList>('clothes_list', { config: folderOf(true), catalog: false }).then(found => { kept = found }),
   ]).catch(error => { failure = String(error) })
   if (current !== request) return
-  catalog = next?.catalog ?? catalog
+  if (next?.catalog) stock = catalog = next.catalog
   list = next && { ...next, catalog: null }
-  library = kept && { ...kept, catalog: null }
+  // Earlier versions kept an archive copy after installation. Hide those
+  // duplicates for this runner without deleting older designs.
+  const installed = new Set(list?.shelf ? [] : list?.pieces.map(piece => piece.id))
+  library = kept && { ...kept, catalog: null, pieces: kept.pieces.filter(piece => !installed.has(piece.id)) }
   const text = JSON.stringify([list, library, failure])
   const same = text === received && !paused
   received = text
   problem = failure
   if (failure && list) fail(failure)
   if (!same) desk.redraw()
+  if (!failure) void lookAtOthers(current)
+}
+
+/** What other mods had when the user's clothes could not be put on top of it. */
+let failed = ''
+/** What other mods have in the game. The first look at a folder takes some seconds, so the page does not wait for it. */
+async function lookAtOthers(current: number): Promise<void> {
+  if (list?.shelf || !list?.ready) { others = undefined; catalog = stock; return }
+  let [mods, stale, text]: [Mod[], boolean, string] = [[], false, '']
+  await invoke<{ mods: Mod[]; stale: boolean }>('clothes_others', { config: folderOf(false) }).then(found => { ({ mods, stale } = found) }, error => { text = String(error) })
+  if (current !== request) return
+  const next = { mods, problem: text }
+  if (JSON.stringify(next) !== JSON.stringify(others ?? { mods: [], problem: '' })) {
+    others = next
+    if (stock) catalog = withFabrics(stock, mods)
+    worn.clear()
+    otherGuides.clear()
+    if (!editing) desk.redraw()
+  }
+  // Another mod came, changed or went. What does not work is not tried again and again.
+  const now = JSON.stringify([open.folder, mods])
+  if (!stale || desk.busy() || failed === now || list?.problem) return
+  failed = now
+  await desk.run(async () => {
+    await invoke('clothes_remove', { config: folderOf(false), ids: [] })
+    failed = ''
+    say('Your clothes now match your other mods. Restart the game if it is open.')
+  }, 'Matching your clothes to your other mods…')
+}
+const otherOf = (id = ''): Other | undefined => {
+  for (const [i, mod] of others?.mods.entries() ?? []) for (const piece of mod.pieces) if (otherId(i, piece.id) === id) return piece
 }
 
 /** What an earlier version made wrong for the game is made again, without a question. */
@@ -260,25 +299,42 @@ function decode(data: string): Promise<ImageBitmap | null> {
 }
 
 const guides = new Map<string, Promise<ImageBitmap | null>>()
-let wanted: { name: string; done: (data: string | null) => void }[] = []
 
-/** The game's prints, all that one drawing needs at once. */
+/** Asks for pictures by their names, all that one drawing needs at once. */
+function gather(ask: (names: string[]) => Promise<(string | null)[]>, most: number): (name: string) => Promise<string | null> {
+  let wanted: { name: string; done: (data: string | null) => void; failed: (error: unknown) => void }[] = []
+  return name => new Promise((done, failed) => {
+    if (!wanted.length) queueMicrotask(() => {
+      const all = wanted
+      wanted = []
+      for (let i = 0; i < all.length; i += most) {
+        const some = all.slice(i, i + most)
+        ask(some.map(item => item.name)).then(found => some.forEach((item, j) => item.done(found[j])), error => some.forEach(item => item.failed(error)))
+      }
+    })
+    wanted.push({ name, done, failed })
+  })
+}
+const printData = gather(names => invoke('clothes_pictures', { config: open.folder, names }), 64)
+/** As they are with the mods of the folder: small ones, or as they are for a copy. */
+const otherData = gather(names => invoke('clothes_others_pictures', { config: folderOf(false), names, whole: false }), 16)
+const wholeData = gather(names => invoke('clothes_others_pictures', { config: folderOf(false), names, whole: true }), 8)
+const otherGuides = new Map<string, Promise<string | null>>()
+function otherGuide(name: string): Promise<string | null> {
+  let picture = otherGuides.get(name)
+  if (!picture) {
+    picture = otherData(name).catch(() => { otherGuides.delete(name); return null })
+    otherGuides.set(name, picture)
+  }
+  return picture
+}
+
+/** One of the game's prints. */
 function guide(name: string): Promise<ImageBitmap | null> {
   let picture = guides.get(name)
   if (!picture && name.startsWith('whole-')) guides.set(name, picture = examplePicture(name))
   if (!picture) {
-    picture = new Promise<string | null>(done => {
-      if (!wanted.length) queueMicrotask(() => {
-        const all = wanted
-        wanted = []
-        for (let i = 0; i < all.length; i += 64) {
-          const some = all.slice(i, i + 64)
-          invoke<(string | null)[]>('clothes_pictures', { config: open.folder, names: some.map(item => item.name) })
-            .then(found => some.forEach((item, j) => item.done(found[j])), () => some.forEach(item => { guides.delete(item.name); item.done(null) }))
-        }
-      })
-      wanted.push({ name, done })
-    }).then(data => data ? decode(data) : null)
+    picture = printData(name).then(data => data ? decode(data) : null, () => { guides.delete(name); return null })
     guides.set(name, picture)
   }
   return picture
@@ -680,16 +736,33 @@ async function wear3d(piece: Piece, inLibrary: boolean): Promise<Worn | null> {
   return dress(found.garment, found.color, lead(found.color), piece.areas.map((area, i) => ({ ...area, items: design[i]?.items ?? [], pattern: design[i]?.pattern })), CARD_SHEET)
 }
 
+/** The same for a garment of another mod. */
+async function wearOther(other: Other): Promise<Worn | null> {
+  const garment = other.garment && catalog?.garments[other.garment[0]]
+  const color = other.garment && garment?.colors[other.garment[1]]
+  if (!garment || !color) return null
+  const who = wearerOfOther(other, color)
+  const pictures = await Promise.all((color[who]?.areas ?? []).map((_, i) => other.areas[i]?.[who] ? otherGuide(other.areas[i][who]!) : null))
+  const wearer = color[who]!
+  const areas = wearer.areas.map((area, i) => {
+    const at = other.at?.[i]
+    return at?.length ? { ...area, place: undefined, at } : area
+  })
+  return dress(garment, { ...color, rgb: other.rgb, [who]: { ...wearer, areas } }, who, pictures.map(src => src
+    ? { mode: 'picture', size: 1, items: [{ kind: 'picture', x: 0.5, y: 0.5, w: 1, ratio: 1, turn: 0, src } as Item] } : { mode: isNew(other) ? 'none' : 'keep', size: 1, items: [] }), CARD_SHEET)
+}
+
 /** A piece can be in the library and in the game, and not be the same in both. */
 const keyOf = (canvas: HTMLCanvasElement) => `${view} ${canvas.dataset.thumb}`
 /** Loads the garment of a card, once until the piece changes. */
 function wireCard(canvas: HTMLCanvasElement): void {
-  const piece = shownList()?.pieces.find(item => item.id === canvas.dataset.thumb)
+  const other = otherOf(canvas.dataset.thumb)
+  const piece = other ?? shownList()?.pieces.find(item => item.id === canvas.dataset.thumb)
   if (!piece || !catalog) return
   const key = keyOf(canvas)
-  const made = JSON.stringify([piece.base, piece.areas, piece.thumb?.length])
+  const made = JSON.stringify([other ? other.garment : (piece as Piece).base, other?.rgb, other?.at, piece.areas, piece.thumb?.length])
   let own = worn.get(key)
-  if (own?.made !== made) own = { made, garment: wear3d(piece, view === 'library').catch(() => null) }
+  if (own?.made !== made) own = { made, garment: (other ? wearOther(other) : wear3d(piece as Piece, view === 'library')).catch(() => null) }
   // The one that was seen last is the last to go.
   worn.delete(key)
   worn.set(key, own)
@@ -847,9 +920,18 @@ async function paint(canvas: HTMLCanvasElement): Promise<void> {
   paints.set(canvas, turn)
   const side = canvas.width
   const { canvas: next, ctx } = newCanvas(side)
-  if (canvas.dataset.thumb) {
+  const other = otherOf(canvas.dataset.thumb)
+  if (other && !other.thumb) {
+    // Until it turns, or if it has no model: its first print on its color.
+    ctx.fillStyle = other.rgb
+    ctx.fillRect(0, 0, side, side)
+    const name = other.areas.map(area => area.m ?? area.f).find(Boolean)
+    const data = name && await otherGuide(name)
+    const picture = data && await decode(data)
+    if (picture) ctx.drawImage(picture, 0, 0, side, side)
+  } else if (canvas.dataset.thumb) {
     // The turning garment draws over it.
-    const thumb = shownList()?.pieces.find(piece => piece.id === canvas.dataset.thumb)?.thumb
+    const thumb = (other ?? shownList()?.pieces.find(piece => piece.id === canvas.dataset.thumb))?.thumb
     const picture = thumb && await decode(thumb)
     if (picture) ctx.drawImage(picture, 0, 0, side, side)
   } else {
@@ -956,6 +1038,7 @@ function edit(input: HTMLInputElement | HTMLSelectElement, done: boolean): void 
   switch (key) {
     case 'name': draft.name = value; break
     case 'price': draft.price = Number(value); break
+    case 'automatic': draft.automatic = (input as HTMLInputElement).checked; break
     case 'section':
       if (!done) return
       draft.section = value
@@ -1139,6 +1222,36 @@ async function openPiece(id: string): Promise<void> {
   byId('bench')?.scrollTo(0, 0)
 }
 
+/** A garment of another mod becomes the start of an own piece. */
+async function copy(id: string): Promise<void> {
+  const other = otherOf(id)
+  const garment = other?.garment && catalog?.garments[other.garment[0]]
+  const color = other?.garment && garment?.colors[other.garment[1]]
+  if (!garment || !color || (draft && !await discard())) return
+  const names = [...new Set(other.areas.flatMap(area => [area.m, area.f]).filter((name): name is string => !!name))]
+  await desk.run(async () => {
+    hush()
+    const data = await Promise.all(names.map(wholeData))
+    if (!data.some(Boolean)) throw new Error('Its prints are packed in a way this program does not know yet.')
+    draft = draftOf(other, color, new Map(names.map((name, i) => [name, data[i]])))
+    studio.forget()
+    step = 'design'
+    startView(garment, color)
+    choosing = false
+    editing = true
+  }, `Copying ${other.name}…`)
+  byId('bench')?.scrollTo(0, 0)
+}
+
+/** The pieces of another file with clothes come here, and that file is turned off. */
+async function take(pack: string): Promise<void> {
+  await desk.run(async () => {
+    hush()
+    const came = await invoke<Piece[]>('clothes_take', { config: folderOf(false), name: pack })
+    say(`${came.length === 1 ? `${came[0].name} is` : `${came.length} pieces are`} here now. ${pack} is in plugins\\.disabled.`)
+  }, `Importing ${pack}…`)
+}
+
 async function discard(): Promise<boolean> {
   if (draft && !await ask('Discard your draft?', [`${draft.name || 'The new piece'} ${draft.id ? 'keeps its last saved version.' : 'is not saved.'}`], 'Discard')) return false
   draft = undefined
@@ -1223,7 +1336,7 @@ async function save(toLibrary = false): Promise<void> {
     const last = (inLibrary ? library : list)?.pieces.find(item => item.id === work.id)
     const keep = same && last && last.base.m === (work.base.m ?? null) && last.base.f === (work.base.f ?? null)
     const piece: Piece = {
-      id: work.id, name: work.name.trim(), price: work.price, base: work.base, section: work.section, stores: work.stores, areas,
+      id: work.id, name: work.name.trim(), price: work.price, automatic: !!work.automatic, base: work.base, section: work.section, stores: work.stores, areas,
       tile: keep ? last.tile : tile.toDataURL('image/png'), tintedTile: keep ? last.tintedTile : false,
       thumb: keep && last.thumb ? last.thumb : card.toDataURL('image/webp', 0.85),
     }
@@ -1235,7 +1348,7 @@ async function save(toLibrary = false): Promise<void> {
     studio.forget()
     bitmaps.clear()
     const section = all.sections.find(item => item.id === saved.section)?.name ?? ''
-    say(inLibrary ? `${saved.name} is in the archive.` : list?.shelf ? `${saved.name} is ready to export.` : `${saved.name} is in the game the next time you play: ${section}, ${storeText(all, saved)}.`)
+    say(inLibrary ? `${saved.name} is in the archive.` : list?.shelf ? `${saved.name} is ready to export.` : `${saved.name} is in the game the next time you play: ${section}, ${storeText(all, saved)}.${saved.automatic ? ' Unlocks automatically in your wardrobe.' : ''}`)
   }, `${old ? 'Changing' : 'Making'} ${work.name.trim()}…`)
 }
 
@@ -1379,6 +1492,16 @@ export async function act(name: string, from?: HTMLElement): Promise<void> {
       break
     case 'import':
       await bringIn()
+      break
+    case 'copy':
+      await copy(id)
+      break
+    case 'take':
+      await take(id)
+      break
+    case 'more-others':
+      othersShown += BATCH
+      desk.redraw()
       break
     case 'remove':
       await remove([id])

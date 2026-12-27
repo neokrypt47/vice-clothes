@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 #include <vise.h>
@@ -30,8 +31,11 @@ struct Piece {
     int who; // 0 men, 1 women
     const char* told = nullptr;
     bool waiting = false;
+    bool automatic = false; // unlocked without buying it
+    bool locked = false;    // still to be unlocked, when its person is played
 };
 constexpr const char* people[] = {"men", "women"};
+constexpr uint32_t persons[] = {0x072B3FF4, 0xD058819F}; // the game's number of the person who wears them
 constexpr size_t pieces_max = 60; // VISE keeps 64 for the next start
 std::vector<Piece> pieces;        // by number; does not change once the hooks are in
 constexpr double every = 1.0;   // seconds between tries
@@ -195,6 +199,55 @@ const char* add(const Piece& p, int& code)
     return nullptr;
 }
 
+// Who is being played: 0 or 1 as in Piece::who, -1 if that is not known or just changing.
+int played()
+{
+    vise_native_ctx_v1 c;
+    if (call("PLAYER::_GET_PLAYER_CHARACTER_SWAP_ACTIVE", c, 0) && (uint8_t)c.returns[0]) return -1;
+    if (!call("PLAYER::_GET_PLAYER_CHARACTER_HASH", c, 1)) return -1;
+    const auto at = std::find(std::begin(persons), std::end(persons), (uint32_t)c.returns[0]);
+    return at == std::end(persons) ? -1 : (int)(at - std::begin(persons));
+}
+
+// Nullptr when the piece is in the wardrobe of the person being played, else what is wrong.
+const char* unlock(const Piece& p, int& code)
+{
+    if ((code = item_call("VISE::_WARDROBE_HAS_ITEM", 2, 0, p.item)) < 0) return "wardrobe unavailable";
+    if (code) return nullptr;
+    int slot = item_call("VISE::_WARDROBE_SLOT_OF", 1, p.original, 0);
+    if (!slot) slot = item_call("VISE::_WARDROBE_SLOT_OF", 1, p.item, 0);
+    if (!slot || slot == -100) return code = slot, "wardrobe slot unavailable";
+    code = item_call("VISE::_WARDROBE_GRANT", 3, p.item, (uint32_t)slot, 1);
+    if (code != 0 && code != 1) return "wardrobe grant failed";
+    say(VISE_LOG_INFO, "Unlocked %s (%s, %08X)", p.name.c_str(), people[p.who], p.item);
+    return nullptr;
+}
+
+// VISE unlocks for the person being played, whoever a piece is for. So each piece waits until its own person is played.
+void unlock_all(bool fresh)
+{
+    static int before = -1, tries = 0;
+    if (fresh) before = -1;
+    if (std::none_of(pieces.begin(), pieces.end(), [](const Piece& p) { return p.locked; })) return;
+    const int who = played();
+    if (who != before) { // it has to be the same one twice, as the wardrobe may change a moment later
+        before = who, tries = 0;
+        return;
+    }
+    if (who < 0 || tries >= tries_max) return;
+    int left = 0;
+    for (Piece& p : pieces) {
+        if (!p.locked || p.waiting || p.who != who) continue;
+        int code = 0;
+        const char* why = unlock(p, code);
+        p.locked = why != nullptr;
+        left += p.locked;
+        if (why && p.told != why) say(VISE_LOG_WARN, "%s (%s): %s (%d), trying again", p.name.c_str(), people[p.who], why, code);
+        p.told = why;
+    }
+    if (left && ++tries == tries_max) say(VISE_LOG_WARN, "gave up unlocking until the next switch, or until a game is loaded");
+}
+
 void VISE_CALL on_tick(void*, double dt)
 {
     static double since = 0;
@@ -209,12 +262,18 @@ void VISE_CALL on_tick(void*, double dt)
             if (fresh >> i & 1) say(VISE_LOG_INFO, "the game asked whether %s (%s) is for sale: yes", pieces[i].name.c_str(), people[pieces[i].who]);
     }
     const bool now = in_world();
-    if (now && !was) { // a new start, or another save
-        for (Piece& p : pieces) p.waiting = true;
+    const bool fresh = now && !was; // a new start, or another save
+    if (fresh) {
+        for (Piece& p : pieces) {
+            p.waiting = true;
+            p.locked = p.automatic;
+        }
         tries = 0;
     }
     was = now;
-    if (!now || tries >= tries_max) return;
+    if (!now) return;
+    unlock_all(fresh);
+    if (tries >= tries_max) return;
     int left = 0;
     for (Piece& p : pieces) {
         if (!p.waiting) continue;
@@ -242,8 +301,9 @@ bool number(const char*& at, int radix, uint32_t& out)
 // "m|f item garment shelf-pattern price section list,list,... name", numbers in hex but the price.
 bool read_line(const std::string& line, Piece& p)
 {
-    if (line.size() < 2 || (line[0] != 'm' && line[0] != 'f') || line[1] != ' ') return false;
+    if (line.size() < 2 || (line[0] != 'm' && line[0] != 'f') || (line[1] != ' ' && line[1] != '+')) return false;
     p.who = line[0] == 'f';
+    p.automatic = line[1] == '+';
     const char* at = line.c_str() + 1;
     if (!number(at, 16, p.item) || !number(at, 16, p.original) || !number(at, 16, p.like) || !number(at, 10, p.price) || !number(at, 16, p.section)) return false;
     for (uint32_t store; number(at, 16, store);) {

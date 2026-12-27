@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 const {
-  design, findColor, hasBoth, lead, missing, moveItem, newAreas, pickGarments, sameLayout, secondItems, sectionsFor, shownOn, slots, slotsOf, storeText, unchanged, usable,
+  design, draftOf, findColor, hasBoth, lead, missing, moveItem, newAreas, pickGarments, sameLayout, secondItems, sectionsFor, shownOn, slots, slotsOf, storeText, unchanged, usable, wearerOfOther, withFabrics,
 } = await import('../src/clothes.ts')
 const { fits, renderChosen, renderExport, renderGarments, renderPage, renderSlots } = await import('../src/view.ts')
 const { lay, loose } = await import('../src/layers.ts')
@@ -563,4 +563,62 @@ test('a pattern from a file gets what it lacks', async () => {
     assert.ok(pattern.bands.length && pattern.kind === 'plain' && Number.isFinite(pattern.size) && Number.isFinite(pattern.shift))
   }
   assert.equal(tidyPattern(undefined), undefined)
+})
+
+test('what another mod has can be the start of a piece', () => {
+  const src = 'data:image/png;base64,AA'
+  const sources = new Map([['x', src], ['y', 'data:image/png;base64,BB'], ['none', null]])
+  const other = (areas, id = '0x5') => ({ id, name: 'Theirs', color: '', rgb: '#123456', garment: [0, 0], areas })
+  const one = draftOf(other([{ m: 'x' }]), tee, sources)
+  assert.deepEqual([one.id, one.base, one.section, one.areas[0].mode, one.areas[0].items[0].src, one.areas[0].other], ['', { m: '0x0A', f: '0x0B' }, 'tees', 'picture', src, null])
+  assert.equal(draftOf(other([{ m: 'x', f: 'y' }]), tee, sources).areas[0].other[0].src, sources.get('y'))
+  // Only hers: both get it. The same for both is one picture.
+  assert.equal(draftOf(other([{ f: 'y' }]), tee, sources).areas[0].items[0].src, sources.get('y'))
+  assert.equal(draftOf(other([{ m: 'x', f: 'x' }]), tee, sources).areas[0].other, null)
+  // The rest of a garment of the game stays, a new one does not have it.
+  assert.deepEqual(['0-0', '0x5'].map(id => draftOf(other([{ m: 'x' }, {}], id), jersey, sources).areas[1].mode), ['keep', 'none'])
+  assert.equal(draftOf(other([{ m: 'none' }]), tee, sources).areas[0].mode, 'none')
+  assert.deepEqual([wearerOfOther(other([{ f: 'y' }]), tee), wearerOfOther(other([{ m: 'x', f: 'y' }]), tee), wearerOfOther(other([]), tee)], ['f', 'm', 'm'])
+})
+
+test('clothes of other mods are listed, and take their places', () => {
+  const list = { ready: true, problem: null, limit: 5, taken: 2, pieces: [{ id: 'a', name: 'A', price: 1, base: { m: '0x0A', f: '0x0B' }, section: 'tees', stores: null, areas: [] }] }
+  assert.deepEqual(slots(list), { used: 4, free: 1, limit: 5 })
+  const piece = { id: '0x5', name: '<Theirs>', color: 'Red', rgb: '#123456', garment: [0, 0], areas: [{ m: 'x' }] }
+  const mods = [{ name: 'M&M', pieces: [piece, { ...piece, id: '0x6', garment: null }], pack: null, alone: false }, { name: 'Pack', pieces: [piece], pack: 'Pack.asi', alone: false }, { name: 'Far', pieces: [], pack: null, alone: true }]
+  const show = (more = {}) => renderPage({ list, view: 'clothes', catalog, problem: '', status: '', locked: false, choosing: false, filter: { type: 'all', query: '' }, shown: 24, othersShown: 24, step: 'design', wearer: 'm', others: { mods, problem: '' }, ...more }, false)
+  const html = show()
+  assert.match(html, /From other mods/)
+  assert.match(html, /Other mods use 2/)
+  assert.match(html, /&lt;Theirs&gt;/)
+  assert.match(html, /M&amp;M/)
+  assert.doesNotMatch(html, /data-do="copy"|Copy to edit/)
+  assert.equal(html.match(/data-do="take"[^>]* data-id="Pack.asi"/g).length, 1)
+  assert.match(html, /Also installed: Far/)
+  assert.match(show({ othersShown: 1 }), /data-do="more-others"/)
+  assert.doesNotMatch(show({ others: undefined }) + show({ others: { mods: [], problem: '' } }) + show({ list: { ...list, shelf: true } }), /From other mods/)
+  assert.match(show({ others: { mods: [], problem: 'bad' } }), /could not be read: bad/)
+})
+
+test('a copied kit keeps its full shirt layout only for the modded wearer', () => {
+  const catalog = { garments: [{ colors: [tee] }] }
+  const at = [[[1, 0, 0, 0, 1, 0]]]
+  const kit = { id: '0-0-m', name: 'Kit', garment: [0, 0], rgb: tee.rgb, areas: [{ m: 'kit' }], at }
+  const active = withFabrics(catalog, [{ pieces: [kit] }])
+  const draft = draftOf(kit, active.garments[0].colors[0], new Map([['kit', 'image']]))
+  const { color } = findColor(active, draft.base)
+  assert.deepEqual(color.m.areas[0].at, at[0])
+  assert.equal(color.m.areas[0].wide, true)
+  assert.equal(color.f, tee.f)
+  assert.notEqual(tee.m.areas[0].wide, true)
+})
+
+test('the studio uses replacement cloth without changing the original or a new garment’s parent', () => {
+  const piece = { id: '2-0', garment: [2, 0], rgb: '#9a1a31' }
+  const active = withFabrics(catalog, [{ pieces: [piece, { ...piece, id: '0x00001234', rgb: '#ffffff' }] }])
+  assert.equal(active.garments[2].colors[0].rgb, '#9a1a31')
+  assert.equal(active.garments[2].colors[1], odd)
+  assert.equal(active.garments[0], catalog.garments[0])
+  assert.equal(withFabrics(catalog, []).garments[2].colors[0].rgb, '#0000ff')
+  assert.equal(jersey.rgb, '#0000ff')
 })

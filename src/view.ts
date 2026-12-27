@@ -1,7 +1,7 @@
 // The markup of the page. What happens in it is in editor.ts.
 import {
   findColor, hasBoth, lacking, lead, people, pickGarments, sectionsFor, second, shownOn, slots, slotsOf, storeId, storeName, storesWith, storeText, usable, 
-  type Catalog, type ClothesList, type Draft, type Garment, type GarmentColor, type GarmentFilter, type Piece, type Step, type Store, type Who,
+  type Catalog, type ClothesList, type Draft, type Garment, type GarmentColor, type GarmentFilter, type Mod, type Piece, type Step, type Store, type Who,
 } from './clothes.ts'
 import { choices, safe } from './kit.ts'
 import { renderStudio, type Print, type Studio } from './studio-view.ts'
@@ -12,6 +12,10 @@ export interface Page {
   list?: ClothesList
   /** The pieces that no game has. */
   library?: ClothesList
+  /** What other mods have in the game, or why that is not known. */
+  others?: { mods: Mod[]; problem: string }
+  /** How many of their garments are on the page. */
+  othersShown: number
   view: 'clothes' | 'library'
   /** The pieces that are selected, by their id. */
   chosen?: ReadonlySet<string>
@@ -63,10 +67,10 @@ const tick = (key: string, name: string, yes: boolean, more = '', type = 'checkb
 const count = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}`
 
 /** How full the game is. */
-function meter(list: Pick<ClothesList, 'pieces' | 'limit' | 'shelf'>): string {
+function meter(list: Pick<ClothesList, 'pieces' | 'limit' | 'shelf' | 'taken'>): string {
   if (list.shelf) return ''
   const { used, limit } = slots(list)
-  return `<span id="slots" class="tip" title="A piece for men and women uses 2">${used}/${limit} slots used</span>`
+  return `<span id="slots" class="tip" title="A piece for men and women uses 2${list.taken ? `. Other mods use ${list.taken}` : ''}">${used}/${limit} slots used</span>`
 }
 /** Why these do not fit in the game. Empty: they do. */
 function tooMany(list: ClothesList | undefined, bases: Piece['base'][], without = ''): string {
@@ -91,7 +95,7 @@ function card(piece: Piece, catalog: Catalog, { chosen, locked }: Page, buttons:
   const who = `${!base.m ? people.f : base.f ? 'Men and women' : people.m}`
   return `<li class="piece"><label class="choose" title="Select"><input type="checkbox" data-choose="${safe(id)}" aria-label="${safe(`Select ${name}`)}"${chosen?.has(id) ? ' checked' : ''}${off(locked)}></label>
     <canvas class="mat" width="240" height="240" data-thumb="${safe(id)}" role="img" aria-label="${safe(name)}"></canvas>
-    <h2>${safe(name)}</h2><b class="price">$${safe(price.toLocaleString('en-US'))}</b>
+    <h2>${safe(name)}</h2><b class="price">${piece.automatic ? 'Auto-unlock · ' : ''}$${safe(price.toLocaleString('en-US'))}</b>
     <p>${safe([nameOfShelf(catalog, piece), who, count(slotsOf(base), 'slot').replace(' ', '\u00a0')].filter(Boolean).join(' · '))}<br>${mark ? `<mark>${safe(mark)}</mark>` : safe(storeText(catalog, piece))}</p>
     <div class="row">${buttons(verb => ` data-id="${safe(id)}" aria-label="${safe(`${verb} ${name}`)}"`)}</div>
   </li>`
@@ -99,17 +103,41 @@ function card(piece: Piece, catalog: Catalog, { chosen, locked }: Page, buttons:
 
 const headsUp = (text: string | null | undefined) => text ? `<p class="heads-up" role="status">${safe(text)}</p>` : ''
 
-function wardrobe(page: Page, catalog: Catalog, { pieces, problem, note, shelf, limit }: ClothesList): string {
+/** What other mods have in the game. */
+function fromOthers({ others, othersShown, locked, list }: Page, catalog: Catalog): string {
+  if (!others || list?.shelf) return ''
+  const { mods, problem } = others
+  const all = mods.flatMap((mod, i) => mod.pieces.map(piece => ({ mod, piece, id: otherId(i, piece.id) })))
+  const packs = mods.filter(mod => mod.pack)
+  const alone = mods.filter(mod => mod.alone).map(mod => mod.name)
+  if (!all.length && !alone.length && !problem) return ''
+  return `<section class="others"><h2>From other mods</h2>
+    ${problem ? headsUp(`Other mods could not be read: ${problem}`) : ''}
+    ${packs.map(({ name, pack, pieces }) => `<p class="heads-up row"><span class="grow"><b>${safe(name)}</b> has ${count(pieces.length, 'piece')} of its own.</span>
+      ${does('take', 'Import', ` data-id="${safe(pack!)}" title="Move its pieces here and turn the file off"${off(locked)}`, 'go')}</p>`).join('')}
+    <ul class="pieces">${all.slice(0, othersShown).map(({ mod, piece, id }) => {
+      const garment = piece.garment && catalog.garments[piece.garment[0]]
+      return `<li class="piece"><canvas class="mat" width="240" height="240" data-thumb="${safe(id)}" role="img" aria-label="${safe(piece.name)}"></canvas>
+        <h2>${safe(piece.name)}</h2><p>${safe([piece.color, garment ? garment.type : ''].filter(Boolean).join(' · '))}${piece.color || garment ? '<br>' : ''}<mark>${safe(mod.name)}</mark>${piece.automatic ? ' <mark>Auto-unlocked</mark>' : ''}</p>
+      </li>`
+    }).join('')}</ul>
+    ${all.length > othersShown ? does('more-others', 'Show more') : ''}
+    ${alone.length ? tip(`Also installed: ${alone.join(', ')}. ${alone.length === 1 ? 'Its' : 'Their'} clothes only show in the game.`) : ''}</section>`
+}
+/** What a garment of another mod is called on the page. No piece has such a name. */
+export const otherId = (mod: number, id: string) => `other:${mod}:${id}`
+
+function wardrobe(page: Page, catalog: Catalog, { pieces, problem, note, shelf, limit, taken }: ClothesList): string {
   const locked = page.locked || !!problem
   const buttons = (about: (verb: string) => string) => `${does('edit', 'Edit', about('Edit') + off(locked))}${does('export', 'Export', `${about('Export')} title="Save as file"${off(page.locked)}`, 'plain')}
     ${shelf ? '' : does('put-away', 'Archive', `${about('Archive')} title="Move to archive"${off(locked)}`, 'plain')}${does('remove', 'Delete', `${about('Delete')} title="Delete piece and design"${off(locked)}`, 'plain')}`
   return `<header class="top"><h1>Your clothes</h1>
       ${does('import', 'Import', ` id="clothes-import" title="Add .clothing or .asi files"${off(locked)}`)}
-      <p>${safe((shelf ? 'Not in a game. Export them to use them.' : 'Changes show the next time you play.'))}</p>${meter({ pieces, shelf, limit })}</header>
+      <p>${safe((shelf ? 'Not in a game. Export them to use them.' : 'Changes show the next time you play.'))}</p>${meter({ pieces, shelf, limit, taken })}</header>
     ${headsUp(problem || note)}
     ${pieces.length ? `${chosenBar(page)}<ul class="pieces">${pieces.map(piece => card(piece, catalog, page, buttons)).join('')}</ul>`
       : `<div class="mat blank"><p>No clothes yet.</p>
-        ${does('new', 'New piece', off(locked), 'go')}</div>`}`
+        ${does('new', 'New piece', off(locked), 'go')}</div>`}${fromOthers(page, catalog)}`
 }
 
 /** What is selected, and what can be done with it. */
@@ -264,6 +292,7 @@ function shopStep(catalog: Catalog, draft: Draft): string {
     <div class="fields"><label>Name<input type="text" id="clothes-name" data-clothes="name" maxlength="60" value="${safe(draft.name)}" autocomplete="off" spellcheck="false"></label>
       <label>Price in $<input type="number" id="clothes-price" data-clothes="price" min="1" max="1000000" step="1" value="${safe(draft.price)}"></label>
       <label>Category${list('section', 'Category in the shop', draft.section, shelves.map((shelf): [string, string] => [shelf.id, shelf.name]))}</label></div>
+    ${tick('automatic', 'Unlock automatically in wardrobe', !!draft.automatic, '', 'checkbox', 'Added when you load your save. Price and stores still apply in shops.')}
     <fieldset class="group"><legend>Sold at</legend>${where('all', 'All stores with this category', !stores, usual.map(storeName).join(', '))}${where('some', 'Only these stores', !!stores)}
       ${!stores ? '' : `${boxes(usual)}<details${rest.some(store => stores.includes(storeId(store))) ? ' open' : ''}><summary>Other stores</summary>
         ${tip('These don’t sell this category, so it may not show there.')}${boxes(rest)}</details>`}</fieldset></section>`

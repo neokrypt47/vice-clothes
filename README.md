@@ -54,7 +54,7 @@ The game and its runners are not part of this project, and there is no help here
 
 ## Quick start
 
-1. Download `Vice-Clothes-1.4.1-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
+1. Download `Vice-Clothes-1.5.0-windows-x64.zip` from the [releases](../../releases/latest) and unpack it anywhere.
 2. Close the game and start `Vice Clothes.exe`. It has no Windows publisher certificate, so Windows may warn you
    about it. The checksum of the download is on the release page. Later versions come by themselves, with the **Update** button.
 3. Wait about a minute, once, while it gets [ViceRPF](https://github.com/0x000NULL/vicerpf) and reads the clothes from your game.
@@ -79,8 +79,7 @@ club in navy, cream and coral, and [Midnight](../../releases/download/v1.2.0/Mid
   the game too much, they stay off until there is a new version of this program.
 - **Saves:** if you play without your clothes and save, the game can forget that you bought them. Keep a copy of your save.
 - **Limits:** 60 items. A piece for men and women counts as two. There are no new shapes, only new prints on the game's garments.
-- **Other mods** that change the same three tables of the game cannot be used together with your clothes. The program says so and
-  changes nothing.
+- **Other mods** with clothes work together with yours. Below your own you see what they add or change. Clothes that a mod adds with a plugin of its own only show in the game.
 
 ## What is in here, and what is not
 

@@ -1,5 +1,142 @@
 use super::*;
 
+/// A combined installation with the editor's own generated tables still in
+/// place. The fixture lists the expected print keys from the independent pack.
+#[test]
+#[ignore = "needs a clothing pack, the game and a catalog"]
+fn named_mod_prints_with_our_own_layers() {
+    let var = |n: &str| PathBuf::from(std::env::var(n).unwrap());
+    let (root, game, tools) = (var("CLOTHES_ROOT"), var("CLOTHES_GAME"), var("CLOTHES_TOOLS"));
+    let place = Place { root: root.clone(), stores: crate::game::textures(&game).unwrap(), exe: crate::places::game_exe(&game).unwrap(), game, tools, shelf: false, library: false, prepare: false, vise: "" };
+    let expected = std::env::var("CLOTHES_EXPECTED_PRINTS").unwrap();
+    let want: BTreeSet<_> = expected.split(',').collect();
+    // Write only in an explicitly marked, disposable test copy. Simulate the
+    // same automatic rematch that follows installation of an outside mod.
+    let before = others::look(&place, &mine(&root).unwrap()).unwrap();
+    if root.join(".vice-clothes-disposable-test").is_file() && stale(&root, &before).unwrap() {
+        assert!(root.starts_with(var("CLOTHES_FIXTURE_DIR")));
+        assert!(!root.join("vodka.exe").exists() && !root.join("larp.exe").exists());
+        let taken: BTreeSet<_> = before.stores.iter().map(|s| s.0).collect();
+        let list = fs::read_to_string(root.join(LIST)).unwrap();
+        let digests = Owned::of(&root).unwrap();
+        remove(&place, &[]).unwrap();
+        assert_eq!(list.lines().collect::<BTreeSet<_>>(), fs::read_to_string(root.join(LIST)).unwrap().lines().collect::<BTreeSet<_>>());
+        for (rel, hash) in digests.files.iter().filter(|(rel, _)| rel.ends_with(".dgtex")) {
+            let data = fs::read(root.join(rel)).unwrap();
+            let key = read_key(&data).unwrap();
+            assert!(!taken.contains(&((key & 3) as usize)));
+            println!("{rel}: {} (moved={})", texture_store(&data).unwrap(), sha(&data) != *hash);
+        }
+    }
+    let mine = mine(&root).unwrap();
+    let found = others::look(&place, &mine).unwrap();
+    let matched: Vec<_> = found.mods.iter().flat_map(|m| m.pieces.iter().map(move |p| (&m.name, p)))
+        .filter(|(_, p)| p.areas.iter().flat_map(|a| [&a.m, &a.f]).flatten().any(|name| want.contains(name.split('-').next().unwrap())))
+        .collect();
+    for (owner, p) in &matched { println!("{owner}: {} / {} {:?}", p.name, p.color, p.areas) }
+    assert_eq!(matched.len(), want.len());
+    let mut labels = BTreeSet::new();
+    let wardrobe: serde_json::Value = serde_json::from_slice(&fs::read(place.tools.join("catalog.json")).unwrap()).unwrap();
+    let mut models = BTreeSet::new();
+    for (owner, piece) in &matched {
+        assert!(labels.insert((owner, &piece.name, &piece.color)), "duplicate card for {}", piece.name);
+        assert!(piece.areas.iter().any(|a| a.m.is_some()) ^ piece.areas.iter().any(|a| a.f.is_some()));
+        let (g,c) = piece.garment.unwrap();
+        let who = if piece.areas.iter().any(|a| a.m.is_some()) { "m" } else { "f" };
+        let item = &wardrobe["garments"][g]["colors"][c][who];
+        assert_eq!(item["areas"].as_array().unwrap().len(), piece.areas.len());
+        let model = item["model"].as_str().unwrap();
+        if models.insert(model) {
+            let data = crate::catalog::model(&place.tools, &place.tools.join(crate::tools::VICERPF), &place.game, &place.exe, model).unwrap().unwrap();
+            let shape: serde_json::Value = serde_json::from_str(&data).unwrap();
+            assert!(!shape["points"].as_str().unwrap().is_empty());
+        }
+    }
+    let mut keys = BTreeSet::new();
+    let mut names = vec![];
+    for (owner, p) in matched {
+        assert_ne!(owner, "Another mod");
+        assert!(p.garment.is_some());
+        for area in &p.areas {
+            for name in [&area.m, &area.f].into_iter().flatten() {
+                let key = name.split('-').next().unwrap();
+                if want.contains(key) {
+                    keys.insert(key);
+                    names.push(name.clone());
+                }
+            }
+        }
+    }
+    assert_eq!(keys, want);
+    for full in [false, true] {
+        let images = others::pictures(&place, &mine, &names, full).unwrap();
+        assert_eq!(images.len(), names.len());
+        for (key, png) in names.iter().zip(images) {
+            let png = png.unwrap_or_else(|| panic!("missing {key}"));
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            if let Ok(out) = std::env::var("CLOTHES_PICTURES") {
+                fs::write(Path::new(&out).join(format!("{key}-{full}.png")), png).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_replaced_store_changes_the_build_even_without_table_changes() {
+    let mut found = others::Found::default();
+    assert!(sums(&found).is_empty());
+    found.stores.push((2, "replacement.ttpf".into()));
+    assert_eq!(sums(&found), ["store:2"]);
+    let mut head = [0u8; 512];
+    head[..4].copy_from_slice(b"DGTX");
+    head[176..178].copy_from_slice(&5u16.to_le_bytes());
+    head[178..183].copy_from_slice(b"a/b/c");
+    assert_eq!(texture_store(&head).unwrap(), r"a\b\c");
+    head[176..178].copy_from_slice(&335u16.to_le_bytes());
+    assert!(texture_store(&head).is_err());
+}
+
+#[test]
+#[ignore = "requires a disposable copy with a conflicting mod"]
+fn rebuild_conflicting_pieces_in_fixture() {
+    let var = |n: &str| PathBuf::from(std::env::var(n).unwrap());
+    let (root, game, tools) = (var("CLOTHES_ROOT"), var("CLOTHES_GAME"), var("CLOTHES_TOOLS"));
+    assert_eq!(root.file_name().unwrap(), "clothes-repair-check");
+    let place = Place { root: root.clone(), stores: crate::game::textures(&game).unwrap(), exe: crate::places::game_exe(&game).unwrap(), game, tools, shelf: false, library: false, prepare: false, vise: "" };
+    let found = others::look(&place, &mine(&root).unwrap()).unwrap();
+    assert!(found.stores.iter().any(|s| s.0 == 2));
+    let before = Owned::of(&root).unwrap();
+    let original = fs::read(root.join(LIST)).unwrap();
+    let pictures: Vec<_> = before.files.keys().filter(|f| f.ends_with(".dgtex")).map(|f| (f, fs::read(root.join(f)).unwrap())).collect();
+    assert!(!pictures.is_empty());
+    let blocked = |bytes: &[u8]| texture_store(bytes).unwrap().ends_with("decorations_2_3.ttpf");
+    assert!(pictures.iter().any(|(_, data)| blocked(data)));
+    assert!(stale(&root, &found).unwrap());
+    remove(&place, &[]).unwrap();
+    let after = Owned::of(&root).unwrap();
+    // The order follows the folders on disk. Compare every line including prices and IDs.
+    let lines = |data: &[u8]| {
+        let mut lines = std::str::from_utf8(data).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+        lines.sort();
+        lines
+    };
+    assert_eq!(lines(&original), lines(&fs::read(root.join(LIST)).unwrap()));
+    let mut keys = BTreeSet::new();
+    for (rel, old) in pictures {
+        let new = fs::read(root.join(rel)).unwrap();
+        assert!(!blocked(&new));
+        assert_eq!(&old[512..], &new[512..]);
+        assert_eq!(sha(&new), after.files[rel]);
+        if !blocked(&old) { assert_eq!(old, new); }
+        let key = read_key(&new).unwrap();
+        assert!(keys.insert(key));
+        assert_eq!(key & 3, texture_store(&new).unwrap().split('_').nth(1).unwrap().parse::<u64>().unwrap());
+    }
+    let current = others::look(&place, &mine(&root).unwrap()).unwrap();
+    assert!(!stale(&root, &current).unwrap());
+    assert!(current.mods.iter().any(|m| m.pack.is_none() && !m.pieces.is_empty()));
+}
+
 const TABLE: &str = r#"<?xml version="1.0"?>
 <root>
   <_0xAAAAAAAA n="2">
@@ -210,13 +347,32 @@ fn a_failed_change_leaves_the_folder_as_it_was() {
 fn vise_forgets_removed_pieces_only() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    assert_eq!(without_removed(root, b"").unwrap(), None);
+    assert_eq!(kept_list(root, b"").unwrap(), None);
     fs::create_dir_all(root.join(HOME)).unwrap();
     fs::write(root.join(LIST), "# x\nm 0000AAAA 1 1 1 1 1 A\nf BBBB 1 1 1 1 1 B\n").unwrap();
-    fs::write(root.join(KEPT), "0000AAAA 1\r\nCCCC 2\r\nBBBB 3\r\n").unwrap();
-    assert_eq!(without_removed(root, b"m AAAA 1\nf BBBB 1\n").unwrap(), None);
-    assert_eq!(without_removed(root, b"# y\nf BBBB 1\n").unwrap().unwrap(), b"CCCC 2\r\nBBBB 3\r\n");
-    assert_eq!(without_removed(root, b"").unwrap().unwrap(), b"CCCC 2\r\n");
+    fs::write(root.join(KEPT), "0000AAAA 1\r\nCCCC 2\r\nBBBB 1\r\n").unwrap();
+    assert_eq!(kept_list(root, b"m AAAA 1\nf BBBB 1\n").unwrap(), None);
+    assert_eq!(kept_list(root, b"# y\nf BBBB 1\n").unwrap().unwrap(), b"CCCC 2\r\nBBBB 1\r\n");
+    assert_eq!(kept_list(root, b"").unwrap().unwrap(), b"CCCC 2\r\n");
+    // The same for pieces that are unlocked without buying them.
+    fs::write(root.join(LIST), "# x\nm+0000AAAA 1 1 1 1 1 A\nf+BBBB 1 1 1 1 1 B+ C\n").unwrap();
+    assert_eq!(kept_list(root, b"m AAAA 1\nf BBBB 1\n").unwrap(), None);
+    assert_eq!(kept_list(root, b"f+BBBB 1\n").unwrap().unwrap(), b"CCCC 2\r\nBBBB 1\r\n");
+    // VISE makes the items from its list, so what a piece copies has to be right there, too. The next start is too late.
+    assert_eq!(kept_list(root, b"m+AAAA 1\nf+BBBB 7\n").unwrap().unwrap(), b"0000AAAA 1\r\nCCCC 2\r\n0000BBBB 00000007\r\n");
+}
+
+#[test]
+fn a_piece_copies_a_garment_without_a_picture_of_its_own() {
+    let mut catalog: Catalog = serde_json::from_str(&CATALOG.replace(r#""sections":["#, r#""sections":[{"id":"0xB","like":{"m":"0x20","f":"0x21"},"stores":{"m":[0],"f":[0]}},"#)).unwrap();
+    let mut piece: Piece = serde_json::from_value(serde_json::json!({"id": "a_b", "name": "A", "price": 5, "base": {"m": "0x10", "f": "0x11"}, "section": "0xA", "stores": null, "areas": []})).unwrap();
+    let copies = |piece: &Piece, catalog: &Catalog| -> Vec<String> { item_lines(piece, catalog).unwrap().iter().map(|l| l.split(' ').skip(2).take(2).collect::<Vec<_>>().join(" ")).collect() };
+    assert_eq!(copies(&piece, &catalog), ["10 10", "11 11"]);
+    catalog.sections[1].like.f = Some("0x12".into());
+    catalog.stands.insert("0x11".into(), "0x13".into());
+    assert_eq!(copies(&piece, &catalog), ["10 10", "13 12"], "beside another one, as a mod may have moved it");
+    piece.section = "0xB".into();
+    assert_eq!(copies(&piece, &catalog), ["10 20", "13 21"]);
 }
 
 const CATALOG: &str = r#"{"tables":[["a.zmt","mods/platform/a.zmt"],["b.zmt","mods/platform/b.zmt"],["c.zmt","mods/platform/c.zmt"]],"pools":[],"stores":[{"keys":{"m":"0x1","f":"0x2"}}],"sections":[{"id":"0xA","like":{"m":"0x10","f":"0x11"},"stores":{"m":[0],"f":[0]}}],
@@ -242,7 +398,7 @@ fn picture(shade: u8) -> Vec<u8> {
 fn draft(name: &str, shade: u8) -> Piece {
     let data = |shade| Some(format!("data:image/png;base64,{}", STANDARD.encode(picture(shade))));
     Piece {
-        id: String::new(), name: name.into(), price: 45, base: Pair { m: Some("0x10".into()), f: Some("0x11".into()) }, section: "0xA".into(), stores: None,
+        id: String::new(), name: name.into(), price: 45, automatic: false, base: Pair { m: Some("0x10".into()), f: Some("0x11".into()) }, section: "0xA".into(), stores: None,
         areas: vec![Area { mode: Mode::Picture, size: 1.0, m: data(shade), f: None }], tile: data(shade + 1), tinted_tile: false, thumb: None,
     }
 }
@@ -283,12 +439,14 @@ fn a_piece_goes_from_one_folder_to_another() {
     assert_eq!(read_pieces(&to.root).unwrap().len(), 4);
     let mut other = read_pieces(&from.root).unwrap().remove(0);
     other.price = 99;
+    other.automatic = true;
     other.tile = draft("", 30).tile;
     save(&from, other, DRAWN.into()).unwrap();
     export(&from, std::slice::from_ref(&first.id), &file).unwrap();
     import(&to, std::slice::from_ref(&file), true).unwrap();
     let pieces = read_pieces(&to.root).unwrap();
     assert_eq!((pieces.len(), pieces.iter().find(|p| p.id == first.id).unwrap().price), (4, 99));
+    assert!(pieces.iter().find(|p| p.id == first.id).unwrap().automatic);
     assert_eq!(files(&to.root).len(), 3);
     for piece in pieces {
         remove(&to, std::slice::from_ref(&piece.id)).unwrap();
@@ -475,7 +633,15 @@ fn real_pieces() {
     for path in drafts {
         let started = std::time::Instant::now();
         let piece: Piece = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let piece = save(&place, piece, "{}".into()).unwrap();
+        // Import validates the editable design as well as the rendered prints.
+        let areas: Vec<_> = piece.areas.iter().map(|area| {
+            let items = area.m.as_ref().or(area.f.as_ref()).map(|src| serde_json::json!({
+                "kind": "picture", "src": src, "x": 0.5, "y": 0.5, "w": 1, "ratio": 1, "turn": 0
+            }));
+            serde_json::json!({"mode": area.mode, "size": area.size, "items": items.into_iter().collect::<Vec<_>>(), "other": null})
+        }).collect();
+        let design = serde_json::json!({"version": 1, "areas": areas});
+        let piece = save(&place, piece, design.to_string()).unwrap();
         println!("{} is {} in {:?}", path.display(), piece.id, started.elapsed());
     }
     println!("{}", fs::read_to_string(root.join(LIST)).unwrap());
@@ -607,10 +773,15 @@ fn the_library_keeps_pieces_that_are_not_in_the_folder() {
     assert_eq!(list(&library, false).unwrap().from, ids.iter().map(|id| (id.clone(), "Summer".to_owned())).collect());
     assert!(read_pieces(&place.root).unwrap().is_empty());
 
-    // In the folder they are the same items, and the library still has them.
+    // A failed move leaves the selection intact. A successful one moves its pictures too.
     let json = |place: &Place| serde_json::to_string(&read_pieces(&place.root).unwrap()).unwrap();
+    let original = (json(&library), files(&library.root));
+    assert!(enable(&library, &place, &[ids[0].clone(), "gone".into()]).is_err());
+    assert_eq!((json(&library), files(&library.root)), original);
     enable(&library, &place, &ids).unwrap();
-    assert_eq!((json(&place), files(&place.root)), (json(&library), files(&library.root)));
+    assert_eq!((json(&place), files(&place.root)), original);
+    assert!(list(&library, false).unwrap().pieces.is_empty());
+    assert!(files(&library.root).is_empty());
     // What was changed there comes back with it, in the same group.
     let mut piece = read_pieces(&place.root).unwrap().remove(0);
     (piece.price, piece.tile) = (99, draft("", 70).tile);
@@ -618,21 +789,28 @@ fn the_library_keeps_pieces_that_are_not_in_the_folder() {
     put_away(&library, &place, std::slice::from_ref(&piece.id)).unwrap();
     assert_eq!(read_pieces(&place.root).unwrap().len(), 1);
     let there = read_pieces(&library.root).unwrap();
-    assert!(there.len() == 2 && there.iter().any(|p| p.id == piece.id && p.price == 99 && p.tile == piece.tile));
+    assert!(there.len() == 1 && there.iter().any(|p| p.id == piece.id && p.price == 99 && p.tile == piece.tile));
     assert!(fs::read_to_string(library.root.join(HOME).join(&piece.id).join("design.json")).unwrap().contains("size\":2"));
-    assert_eq!(files(&library.root).len(), 4, "the old tile is gone");
+    assert_eq!(files(&library.root).len(), 2, "only the returned piece's pictures");
     assert_eq!(list(&library, false).unwrap().from[&piece.id], "Summer");
 
     // One of the user's own has no file, and a missing one changes nothing.
     let own = save(&place, draft("Mine", 100), DRAWN.into()).unwrap().id;
     let before = json(&place);
     assert!(put_away(&library, &place, &[own.clone(), "gone".into()]).is_err());
-    assert_eq!((json(&place), read_pieces(&library.root).unwrap().len()), (before, 2));
+    assert_eq!((json(&place), read_pieces(&library.root).unwrap().len()), (before, 1));
     put_away(&library, &place, &[own.clone(), ids[1].clone()]).unwrap();
     assert!(read_pieces(&place.root).unwrap().is_empty() && files(&place.root).is_empty());
     assert!(!list(&library, false).unwrap().from.contains_key(&own));
     remove(&library, &[ids[0].clone(), own]).unwrap();
     assert_eq!(read_pieces(&library.root).unwrap().len(), 1);
+    // Reimporting a pack must not overwrite a live edit.
+    let first = enable(&library, &place, &ids[1..]).unwrap();
+    import(&library, &[one.path().join("Clothes - Summer.clothing")], true).unwrap();
+    let second = enable(&library, &place, &ids[1..]).unwrap();
+    assert_ne!(first[0].id, second[0].id);
+    assert_eq!(read_pieces(&place.root).unwrap().len(), 2);
+
 }
 
 #[test]
@@ -648,7 +826,7 @@ fn only_a_picture_can_be_dropped_on_a_print() {
 }
 
 #[test]
-fn only_blanks_of_an_earlier_version_are_made_again() {
+fn pieces_of_an_earlier_version_are_made_again() {
     let dir = tempfile::tempdir().unwrap();
     let piece = |item: &str| -> Piece { serde_json::from_value(serde_json::json!({"id": "a_b", "name": "A", "price": 1, "base": {"m": item, "f": null}, "section": "0x1", "stores": null, "areas": []})).unwrap() };
     let tools = dir.path().join("tools");
@@ -657,7 +835,8 @@ fn only_blanks_of_an_earlier_version_are_made_again() {
     assert!(!outdated(dir.path(), &tools, std::slice::from_ref(&blank)), "nothing was made here yet");
     made(r#"{"files": {}}"#);
     assert!(outdated(dir.path(), &tools, &[shirt.clone(), blank.clone()]));
-    assert!(!outdated(dir.path(), &tools, &[shirt]), "the T-shirt was right before");
+    made(r#"{"files": {}, "made": 1}"#);
+    assert!(outdated(dir.path(), &tools, &[shirt]), "it may have the picture of another garment");
     made(&format!(r#"{{"files": {{}}, "made": {MADE}}}"#));
     assert!(!outdated(dir.path(), &tools, std::slice::from_ref(&blank)));
     let plugin = |dir: &Path, text: &str| { fs::create_dir_all(dir).unwrap(); fs::write(dir.join(PLUGIN), text).unwrap() };
@@ -667,4 +846,108 @@ fn only_blanks_of_an_earlier_version_are_made_again() {
     assert!(outdated(dir.path(), &tools, std::slice::from_ref(&blank)) && !outdated(dir.path(), &tools, &[]));
     plugin(&dir.path().join("plugins"), "new");
     assert!(!outdated(dir.path(), &tools, &[blank]));
+}
+
+/// Like `real_mods`. `CLOTHES_THEIRS` is a table of clothing records with the item `CLOTHES_ITEM`, `CLOTHES_FILE` has pieces.
+#[test]
+#[ignore = "needs the game and mods"]
+fn real_pieces_with_those_of_others() {
+    let var = |n: &str| PathBuf::from(std::env::var(n).unwrap());
+    let (root, game, tools) = (var("CLOTHES_ROOT"), var("CLOTHES_GAME"), var("CLOTHES_TOOLS"));
+    let item = u32::from_str_radix(&std::env::var("CLOTHES_ITEM").unwrap(), 16).unwrap();
+    let catalog: Catalog = serde_json::from_slice(&fs::read(tools.join("catalog.json")).unwrap()).unwrap();
+    let place = Place { root: root.clone(), stores: crate::game::textures(&game).unwrap(), exe: crate::places::game_exe(&game).unwrap(), game, tools, shelf: false, library: false, prepare: true, vise: "" };
+    let theirs = fs::read(var("CLOTHES_THEIRS")).unwrap();
+    let [table, aside] = [catalog.tables[2].1.clone(), format!("{}/{}", others::ASIDE, catalog.tables[2].0)].map(|p| root.join(p));
+    let has = |bytes: &[u8], n: u32| bytes.windows(4).any(|w| w == n.to_le_bytes());
+    let stale = || stale(&root, &others::look(&place, &mine(&root).unwrap()).unwrap()).unwrap();
+    let both = |what: &str| {
+        let bytes = fs::read(&table).unwrap();
+        let own = read_pieces(&root).unwrap();
+        assert!(has(&bytes, item), "{what}: theirs");
+        for piece in &own { for (who, _) in piece.base.each() { assert!(has(&bytes, number(piece, who)), "{what}: {}", piece.name) } }
+        assert!(!own.is_empty() && !stale(), "{what}");
+        let found = others::look(&place, &mine(&root).unwrap()).unwrap();
+        let listed: Vec<_> = found.mods.iter().map(|m| (m.name.as_str(), m.pieces.len())).collect();
+        println!("{what}: {listed:?}");
+        assert!(found.mods.iter().map(|m| m.pieces.len()).sum::<usize>() < 4, "none of the user's is taken for another mod's");
+    };
+    let timed = |what: &str, act: &dyn Fn()| { let t = std::time::Instant::now(); act(); println!("{what} in {:?}", t.elapsed()) };
+
+    timed("in", &|| { import(&place, &[var("CLOTHES_FILE")], false).unwrap(); });
+    if std::env::var("CLOTHES_PLAIN").is_ok() { return timed("again", &|| remove(&place, &[]).unwrap()) }
+    both("on top of an archive");
+    assert!(!aside.exists());
+    // Another mod puts its table over ours.
+    fs::write(&table, &theirs).unwrap();
+    assert!(stale());
+    timed("repair", &|| remove(&place, &[]).unwrap());
+    both("on top of a table in the same place");
+    assert!(fs::read(&aside).unwrap() == theirs);
+    // Without its file it is gone.
+    fs::remove_file(&table).unwrap();
+    assert!(stale());
+    timed("repair", &|| remove(&place, &[]).unwrap());
+    both("on top of the archive again");
+    assert!(!aside.exists());
+    // It comes back when the last piece goes.
+    fs::write(&table, &theirs).unwrap();
+    remove(&place, &[]).unwrap();
+    let ids: Vec<_> = read_pieces(&root).unwrap().into_iter().map(|p| p.id).collect();
+    timed("out", &|| remove(&place, &ids).unwrap());
+    assert!(fs::read(&table).unwrap() == theirs && !aside.exists() && !root.join(&catalog.tables[0].1).exists());
+    assert!(Owned::of(&root).unwrap().files.is_empty());
+    let left = others::look(&place, &mine(&root).unwrap()).unwrap();
+    assert!(left.mods.iter().any(|m| m.pieces.iter().any(|p| p.id.eq_ignore_ascii_case(&format!("0x{item:08x}")))), "it is still found");
+    fs::remove_file(&table).unwrap();
+}
+
+#[test]
+fn a_table_of_another_mod_is_kept_and_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let catalog: Catalog = serde_json::from_str(r#"{"tables":[["a.zmt","mods/platform/a.zmt"]],"pools":[],"garments":[],"stores":[],"sections":[]}"#).unwrap();
+    let (table, aside) = ("mods/platform/a.zmt", format!("{}/a.zmt", others::ASIDE));
+    let mut owned = Owned::default();
+    let step = |owned: &Owned, made: Option<&str>| {
+        let (mut folder, mut gone) = (BTreeMap::new(), vec![]);
+        let made: BTreeMap<_, _> = made.iter().map(|m| (table.to_owned(), m.as_bytes().to_vec())).collect();
+        set_aside(root, &catalog, owned, &made, &mut folder, &mut gone).unwrap();
+        folder.extend(made);
+        let says = (folder.keys().cloned().collect::<Vec<_>>(), gone.clone());
+        commit(root, folder, gone).unwrap();
+        says
+    };
+    let read = |rel: &str| fs::read_to_string(root.join(rel)).ok();
+    fs::create_dir_all(root.join("mods/platform")).unwrap();
+    fs::write(root.join(table), "theirs").unwrap();
+    assert_eq!(step(&owned, None), (vec![], vec![]), "without own pieces nothing is touched");
+    step(&owned, Some("both"));
+    assert_eq!((read(table).unwrap(), read(&aside).unwrap()), ("both".into(), "theirs".into()));
+    owned.files.insert(table.into(), sha(b"both"));
+    assert_eq!(step(&owned, Some("both")).0, [table], "what is kept stays");
+    // A newer one of theirs.
+    fs::write(root.join(table), "newer").unwrap();
+    step(&owned, Some("both"));
+    assert_eq!(read(&aside).unwrap(), "newer");
+    step(&owned, None);
+    assert_eq!((read(table).unwrap(), read(&aside)), ("newer".into(), None));
+    // Taken out together with the other mod.
+    step(&owned, Some("both"));
+    fs::remove_file(root.join(table)).unwrap();
+    step(&owned, Some("both"));
+    assert_eq!((read(table).unwrap(), read(&aside)), ("both".into(), None));
+}
+
+#[test]
+fn items_of_other_mods_take_places() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("mods/clothes")).unwrap();
+    assert_eq!(taken(dir.path(), &BTreeSet::new()).unwrap(), 0);
+    fs::write(dir.path().join(KEPT), "# x\n0000000A 1\n0000000B 1\n0000000C 1\nnot one\n").unwrap();
+    fs::write(dir.path().join(LIST), "# x\nitem 0000000A 5\n").unwrap();
+    assert_eq!(taken(dir.path(), &BTreeSet::new()).unwrap(), 2);
+    assert_eq!(taken(dir.path(), &BTreeSet::from([11])).unwrap(), 1);
+    fs::write(dir.path().join(LIST), "# x\nm+0000000A 5\n").unwrap();
+    assert_eq!(taken(dir.path(), &BTreeSet::new()).unwrap(), 2);
 }

@@ -101,27 +101,19 @@ impl Store {
     /// One size of a picture, 0 is the full one. None: it is packed in a way that is not known here.
     pub fn image(&self, index: usize, level: usize) -> Result<Option<Image>> {
         let info = info(&self.records[index]);
-        if !info.known() || level >= info.levels {
+        read(&info, level, |at, size| self.unpacked(info.at + at as u64, size))
+    }
+
+    /// What tells a picture from another one: how large it is, and all of its small sizes. None: it is packed in a way that is not known here.
+    pub fn mark(&self, index: usize) -> Result<Option<(Info, Vec<u8>)>> {
+        let mut info = info(&self.records[index]);
+        if !info.known() {
             return Ok(None);
         }
-        let place = Place::of(&info, level);
-        let Some(data) = self.unpacked(info.at + place.at as u64, place.size)? else { return Ok(None) };
-        let (across, down) = (place.across, place.down);
-        let mut image = Image { width: across * 4, height: down * 4, px: vec![0; across * down * 64] };
-        let xs: Vec<usize> = (0..across).map(|x| place.spread(x, true)).collect();
-        for y in 0..down {
-            let (row, own) = (y / place.tile_down * place.tiles, place.spread(y, false));
-            for (x, x_own) in xs.iter().enumerate() {
-                let at = (row + x / place.tile_across) * place.tile + (x_own | own);
-                let block: &[u8; 16] = data[at..at + 16].try_into()?;
-                let colors = if BC7.contains(&info.format) { bc7(u128::from_le_bytes(*block)) } else { bc3(block) };
-                for (i, line) in colors.as_flattened().as_chunks::<16>().0.iter().enumerate() {
-                    let to = ((y * 4 + i) * image.width + x * 4) * 4;
-                    image.px[to..to + 16].copy_from_slice(line);
-                }
-            }
-        }
-        Ok(Some(image))
+        let last = Place::of(&info, info.levels - 1);
+        let data = self.unpacked(info.at + last.at as u64, last.size)?;
+        info.at = 0; // It can be anywhere in its store.
+        Ok(data.map(|data| (info, data)))
     }
 
     fn unpacked(&self, at: u64, size: usize) -> Result<Option<Vec<u8>>> {
@@ -153,6 +145,36 @@ impl Store {
         }
         Ok(Some(out))
     }
+}
+
+/// A picture in a file of its own: what a store would have about it, and its data. None: it is packed in a way that is not known here.
+pub fn alone(record: &[u8; 16], data: &[u8], level: usize) -> Result<Option<Image>> {
+    read(&info(record), level, |at, size| Ok(data.get(at..at + size).map(<[u8]>::to_vec)))
+}
+
+/// One size of a picture. `data` gives a part of it, counted from its start.
+fn read(info: &Info, level: usize, data: impl Fn(usize, usize) -> Result<Option<Vec<u8>>>) -> Result<Option<Image>> {
+    if !info.known() || level >= info.levels {
+        return Ok(None);
+    }
+    let place = Place::of(info, level);
+    let Some(data) = data(place.at, place.size)? else { return Ok(None) };
+    let (across, down) = (place.across, place.down);
+    let mut image = Image { width: across * 4, height: down * 4, px: vec![0; across * down * 64] };
+    let xs: Vec<usize> = (0..across).map(|x| place.spread(x, true)).collect();
+    for y in 0..down {
+        let (row, own) = (y / place.tile_down * place.tiles, place.spread(y, false));
+        for (x, x_own) in xs.iter().enumerate() {
+            let at = (row + x / place.tile_across) * place.tile + (x_own | own);
+            let block: &[u8; 16] = data[at..at + 16].try_into()?;
+            let colors = if BC7.contains(&info.format) { bc7(u128::from_le_bytes(*block)) } else { bc3(block) };
+            for (i, line) in colors.as_flattened().as_chunks::<16>().0.iter().enumerate() {
+                let to = ((y * 4 + i) * image.width + x * 4) * 4;
+                image.px[to..to + 16].copy_from_slice(line);
+            }
+        }
+    }
+    Ok(Some(image))
 }
 
 /// Where a size of a picture is in its data, which is in square tiles with their blocks in a woven order.

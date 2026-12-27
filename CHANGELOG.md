@@ -1,5 +1,16 @@
 # Changes
 
+## 1.5.0
+
+- **Clothes from other mods:** below your own, the page shows what other mods add or change in the game
+- **They work together:** your clothes are added to those of other mods, and matched again when one is added, updated or taken out
+- **Unlock automatically in wardrobe:** a piece can be yours without buying it, as soon as you play the person it is for
+- Fixed: the wardrobe could show the picture of another garment for your piece, for example after another mod changed that garment
+- **Add to game** moves a piece from the archive to your clothes
+- **Import** brings in the pieces of another clothes `.asi` that is in the plugins folder
+- The slots of other mods count, too
+- When the game's files cannot be read, the message says which one and why
+
 ## 1.4.1
 
 - Fixed: the page stopped working when a pattern with one color was changed to a texture

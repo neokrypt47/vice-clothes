@@ -82,8 +82,7 @@ Otherwise nothing is changed. The signature is the `.sig` file of a release (Ed2
 | **Archive** | Your saved outfits. They are only in the game once you add them |
 
 - **Add files** in the archive takes `.asi` and `.clothing` files, also from others. You can drop them on the window, too.
-- **Add to game** copies a piece to your clothes. It is marked **In game** then. **Take out** removes it from the game again, and it
-  stays in the archive.
+- **Add to game** moves the selected pieces from **Archive** to **Your clothes** once installation succeeds.
 - **Archive** on a piece in your clothes takes it out of the game and keeps it.
 - **Several at once:** tick the box in the corner of each piece, or **Select all**. Above the pieces you can then export, archive, add or
   delete all that are selected. A right click on one of them offers the same.
@@ -218,6 +217,9 @@ have 1024 pixels on each side, so very fine lines get softer.
 The **category** is the shelf in the shop. Normally every store with this category sells your piece. With **Only these
 stores** you decide. The names are those of the stores in your game.
 
+With **Unlock automatically in wardrobe** you don't have to buy the piece. It is in the wardrobe a few seconds after you start to play the
+person it is for. The other person gets theirs when you switch.
+
 Choose **Add to game**. This takes up to a minute, and the line below the bar says what is done now. The piece is in the shops the next time you play.
 
 ## Change or remove a piece
@@ -226,6 +228,19 @@ Choose **Add to game**. This takes up to a minute, and the line below the bar sa
 
 **Delete** takes it out of the shops and the wardrobe and deletes its design. Before that, put on something else in the game and save. If
 you may want it again, choose **Archive** instead.
+
+## Clothes from other mods
+
+Below your own pieces, **From other mods** shows what other mods in the target add or change. It is read again when one of them changes.
+
+- **They work together.** Your clothes are added to theirs. When another mod comes, changes or goes, yours are matched to it the next time
+  you start Vice Clothes. After installing a mod, start Vice Clothes once before you play.
+- **Import** is for an `.asi` with clothes from Vice Clothes. Its pieces become yours, and the file moves to `plugins\.disabled`, because
+  only one such file or your own clothes can work in a folder.
+- **Also installed** are mods that add clothes with a plugin of their own. What they add only shows in the game.
+- Their items use some of the 60 slots, too.
+
+Found are mods for VISE and those of ViceRPF's mod loader. New 3D models are not shown. Ask the maker before you share a copy.
 
 ## Export and import
 
@@ -271,7 +286,9 @@ another PC. Put it beside `Vice Clothes.exe` as it is, and start the program. Th
 | --- | --- |
 | The piece is not in the shop | Look at its stores and category with **Edit**. Restart the game after a change. Check that **Tools** shows VISE 0.9.10 or newer. |
 | No clothes at all | Look for `Vice Clothes` in VISE's log. It says why they are off, for example because of another version of the game. |
-| "Another mod has its own …" | Another mod changes the same table. Only one of them can be used. |
+| "… is broken, or made for another version of the game" | A file of another mod cannot be read. Update that mod or take it out. |
+| "Your clothes do not go together with …" | Take that mod out, and save one of your pieces again. |
+| Another mod's clothes are gone, or yours | Start Vice Clothes once. It matches yours to the other mods. |
 | "Vice Clothes cannot write in its own folder" | Move the program out of a protected folder such as `Program Files`, and update again. |
 | "This update is not signed…" | Do not install that version by hand either. Please report it. |
 | "GitHub cannot be reached" | See [Without internet](#without-internet). |
@@ -286,7 +303,8 @@ In the folder of the target (`bin` in LarpMoreBetter) your clothes are:
 
 - `mods\clothes`, with the designs
 - `mods\textures\clothes-*.dgtex`, the prints
-- three tables below `mods\platform`
+- three tables below `mods\platform`. If another mod had its own there, that is kept in `mods\clothes\others` and comes back when you
+  delete your last piece
 - `plugins\CustomClothes.asi`, which puts them in the shops
 
 To remove everything, use **Select all** and **Delete**, then delete `plugins\CustomClothes.asi`, `Vice Clothes.exe` and the data folder.
